@@ -10,6 +10,7 @@ var __mock = (function () {
   var clock = null;          /* null 이면 실제 현재 시각 */
   var calls = [];            /* 요청 로그 (검증용) */
   var failMode = null;       /* 'offline' | null */
+  var missingRpcs = {};      /* 의도적으로 없는 RPC (SQL 미실행 상황 재현) */
 
   function now() { return clock == null ? Date.now() : clock; }
   function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
@@ -23,6 +24,21 @@ var __mock = (function () {
       var m = mine.filter(function (a) { return a.gender === 'M' && a.confirmed; }).length;
       var f = mine.filter(function (a) { return a.gender === 'F' && a.confirmed; }).length;
       if (mine.length) out.push({ round_id: r.id, male_count: m, female_count: f });
+    });
+    return out;
+  }
+
+  /* 확정 참가자 성별·나이별 인원 (get_round_age_stats) */
+  function ageStats() {
+    var out = [];
+    db.applications.forEach(function (a) {
+      if (!a.confirmed) return;
+      var hit = null;
+      for (var i = 0; i < out.length; i++) {
+        if (out[i].round_id === a.round_id && out[i].gender === a.gender && out[i].age === a.age) { hit = out[i]; break; }
+      }
+      if (hit) hit.cnt += 1;
+      else out.push({ round_id: a.round_id, gender: a.gender, age: a.age, cnt: 1 });
     });
     return out;
   }
@@ -192,7 +208,9 @@ var __mock = (function () {
     /* ---------- RPC ---------- */
     if (base.indexOf('/rest/v1/rpc/') === 0) {
       var fn = base.slice('/rest/v1/rpc/'.length);
+      if (missingRpcs[fn]) return { status: 404, body: pgError('PGRST202', 'Could not find the function public.' + fn) };
       if (fn === 'get_round_seat_counts') return { status: 200, body: seatCounts() };
+      if (fn === 'get_round_age_stats') return { status: 200, body: ageStats() };
       if (fn === 'check_application_duplicate') {
         var tail = digits(body.p_phone).slice(-8);
         var dup = db.applications.some(function (a) {
@@ -358,6 +376,11 @@ var __mock = (function () {
       db.votes.push({ round_id: roundId, voter_id: voterId, target_number: target, updated_at: isoNow() });
     },
     clearCalls: function () { calls.length = 0; },
-    setFailMode: function (m) { failMode = m; }
+    setFailMode: function (m) { failMode = m; },
+    /* SQL 을 아직 실행하지 않은 상황(404) 재현 */
+    setMissingRpc: function (name, on) {
+      if (on === false) delete missingRpcs[name];
+      else missingRpcs[name] = true;
+    }
   };
 })();

@@ -67,6 +67,15 @@ def main():
         print("skip: 실DB에 닿지 못했습니다 —", e)
         return 0
 
+    # 나이 보기 RPC — 아직 SQL(age-stats-rpc.sql)을 실행하지 않았으면 404 가 정상이다.
+    age_stats = None
+    age_rpc_ok = True
+    try:
+        age_stats = call("/rest/v1/rpc/get_round_age_stats", {})
+    except Exception as e:
+        age_rpc_ok = False
+        print("  note: get_round_age_stats 404 (SQL 미실행) — 빈 상태로 그려지는지 확인합니다:", e)
+
     lookup = call("/rest/v1/rpc/participant_lookup",
                   {"p_round_id": rounds[0]["id"] if rounds else "x", "p_name": "없는사람", "p_phone_input": "0000"})
     dup = call("/rest/v1/rpc/check_application_duplicate",
@@ -76,6 +85,8 @@ def main():
     c.eval(SHIM)
     c.eval("var __ROUNDS = " + json.dumps(rounds) + ";")
     c.eval("var __SEATS = " + json.dumps(seats) + ";")
+    c.eval("var __AGES = " + json.dumps(age_stats) + ";")
+    c.eval("var __AGES_MISSING = " + json.dumps(not age_rpc_ok) + ";")
     c.eval("var __LOOKUP = " + json.dumps(lookup) + ";")
     c.eval("var __DUP = " + json.dumps(dup) + ";")
     c.eval(r"""
@@ -84,6 +95,12 @@ def main():
       var body = null;
       if (path.indexOf('/rest/v1/rounds?') === 0) body = __ROUNDS;
       else if (path.indexOf('/rest/v1/rpc/get_round_seat_counts') === 0) body = __SEATS;
+      else if (path.indexOf('/rest/v1/rpc/get_round_age_stats') === 0) {
+        if (__AGES_MISSING) {
+          return Promise.resolve({ ok: false, status: 404, text: function () { return Promise.resolve(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function' })); }, json: function () { return Promise.resolve(null); } });
+        }
+        body = __AGES;
+      }
       else if (path.indexOf('/rest/v1/rpc/participant_lookup') === 0) body = __LOOKUP;
       else if (path.indexOf('/rest/v1/rpc/check_application_duplicate') === 0) body = __DUP;
       else body = { code: 'PGRST205', message: 'unexpected ' + path };
@@ -134,6 +151,34 @@ def main():
         print("  FAIL 일반 화면에 운영자 흔적")
     else:
         print("  ok   일반 화면에 운영자 흔적 없음")
+
+    # 일정 카드 '참가자 나이 보기'
+    if "참가자 나이 보기" not in app:
+        ok = False
+        print("  FAIL 나이 보기 토글")
+    else:
+        print("  ok   나이 보기 토글")
+    c.eval("UI.view.ageOpen[" + json.dumps(rounds[0]["id"] if rounds else "x") + "] = true; UI.render();")
+    panel = c.eval("document.getElementById('app').innerHTML")
+    years = re.findall(r'<span class="age-yy">([^<]+)</span>', panel)
+    if age_rpc_ok:
+        first_id = rounds[0]["id"] if rounds else ""
+        expected = [s for s in (age_stats or []) if s.get("round_id") == first_id]
+        print("  실DB 나이 집계:", len(age_stats or []), "개 묶음 / 이 회차", len(expected), "개")
+        if expected and not years:
+            ok = False
+            print("  FAIL 나이 패널이 비어 있음")
+        elif not expected and "아직 확정된 참가자가 없어요" not in panel:
+            ok = False
+            print("  FAIL 빈 상태 안내 없음")
+        else:
+            print("  ok   나이 패널 렌더")
+    else:
+        if "아직 확정된 참가자가 없어요" not in panel:
+            ok = False
+            print("  FAIL 빈 상태 안내")
+        else:
+            print("  ok   빈 상태 안내 (SQL 미실행 폴백)")
 
     # 실DB 참가자 조회 → 입장 폼 되돌림
     c.eval("UI.go('vote'); UI.view.entryRoundId = " + json.dumps(rounds[0]["id"] if rounds else "x") +

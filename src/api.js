@@ -248,6 +248,18 @@ var API = (function () {
     });
     return out;
   }
+  /* 확정 참가자 출생연도별 인원 — [{ roundId, gender, age, count }]
+     age-stats-rpc.sql 을 아직 실행하지 않았으면(404/42883) 빈 배열로 조용히 넘긴다. */
+  async function ageStats() {
+    try {
+      var rows = await request('/rest/v1/rpc/get_round_age_stats', { method: 'POST', body: {} });
+      return (rows || []).map(function (r) {
+        return { roundId: r.round_id, gender: r.gender, age: Number(r.age), count: Number(r.cnt || 0) };
+      });
+    } catch (e) {
+      return [];
+    }
+  }
   async function isDuplicate(roundId, phone) {
     var v = await request('/rest/v1/rpc/check_application_duplicate', {
       method: 'POST', body: { p_round_id: roundId, p_phone: phone }
@@ -334,7 +346,7 @@ var API = (function () {
     config: CONFIG,
     isSignedIn: isSignedIn, adminEmail: adminEmail, currentSession: currentSession,
     signIn: signIn, signOut: signOut, sendRecovery: sendRecovery,
-    listRounds: listRounds, seatCounts: seatCounts, isDuplicate: isDuplicate,
+    listRounds: listRounds, seatCounts: seatCounts, ageStats: ageStats, isDuplicate: isDuplicate,
     createApplication: createApplication, lookup: lookup,
     castVote: castVote, saveMemo: saveMemo, sendInterest: sendInterest, respondInterest: respondInterest,
     adminRounds: adminRounds, adminApplications: adminApplications, adminVotes: adminVotes,

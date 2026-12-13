@@ -73,6 +73,34 @@ def main():
     c.eval("var APPS = " + json.dumps(APPS) + "; var VOTES = " + json.dumps(VOTES) + ";")
     c.eval("var ROUND = " + json.dumps(ROUND) + ";")
 
+    print("\n[출생연도 · 나이 보기 집계]")
+    check("29살 → 98년생", c.eval("Core.util.birthYearLabel(29, new Date(2026,11,14))") == "98년생",
+          c.eval("Core.util.birthYearLabel(29, new Date(2026,11,14))"))
+    check("출생연도 1998 → 29살", c.eval("Core.util.ageFromBirthYear(1998, new Date(2026,11,14))") == 29)
+    check("나이 없으면 빈 문자열", c.eval("Core.util.birthYearLabel(null)") == "")
+    check("출생연도 없으면 null", c.eval("Core.util.ageFromBirthYear('')") is None)
+    check("기본 범위 1986~2007", js(c, "Core.util.birthYearRange(new Date(2026,11,14))") == {"min": 1986, "max": 2007},
+          js(c, "Core.util.birthYearRange(new Date(2026,11,14))"))
+    ROWS = [
+        {"round_id": "r-1", "gender": "F", "age": 29, "cnt": 2},
+        {"round_id": "r-1", "gender": "F", "age": 28, "cnt": 1},
+        {"round_id": "r-1", "gender": "F", "age": 31, "cnt": 1},
+        {"round_id": "r-1", "gender": "M", "age": 30, "cnt": 3},
+        {"round_id": "r-2", "gender": "F", "age": 29, "cnt": 5},
+        {"round_id": "r-1", "gender": "M", "age": 30, "cnt": 1},
+    ]
+    c.eval("var ROWS = " + json.dumps(ROWS) + ";")
+    women = js(c, "Core.ageStatsFor(ROWS, 'r-1', 'F', new Date(2026,11,14))")
+    check("여자 3줄", len(women) == 3, women)
+    check("출생연도 오름차순", [w["label"] for w in women] == ["96년생", "98년생", "99년생"], women)
+    check("같은 해 합산", [w["count"] for w in women] == [1, 2, 1], women)
+    check("최다 인원이 100%", [w["pct"] for w in women] == [50, 100, 50], women)
+    check("다른 회차는 제외", sum(w["count"] for w in women) == 4)
+    men = js(c, "Core.ageStatsFor(ROWS, 'r-1', 'M', new Date(2026,11,14))")
+    check("남자 한 줄 · 합산 4", len(men) == 1 and men[0]["count"] == 4 and men[0]["pct"] == 100, men)
+    check("확정자 없으면 빈 배열", js(c, "Core.ageStatsFor(ROWS, 'r-9', 'F')") == [])
+    check("합계 계산", c.eval("Core.ageStatTotal(" + json.dumps(women) + ")") == 4)
+
     print("\n[표시 유틸]")
     check("dateLabel", c.eval("Core.util.dateLabel('2027-01-10')") == "1월 10일(일)",
           c.eval("Core.util.dateLabel('2027-01-10')"))

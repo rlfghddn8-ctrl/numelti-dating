@@ -133,6 +133,66 @@ var Core = (function () {
     return { M: count('M'), F: count('F') };
   }
 
+  /* ---------- 나이 · 출생연도 ----------
+     화면과 DB 는 기존 정수 age(한국 나이) 하나만 그대로 쓴다.
+     출생연도 = 기준연도 - 나이 + 1   (2026년 · 29살 → 1998년생 · '98년생') */
+  var DEFAULT_YEAR = 2026;
+  function baseYear(now) {
+    var d = now instanceof Date ? now : (now ? new Date(now) : new Date());
+    var y = d.getFullYear();
+    return isNaN(y) ? DEFAULT_YEAR : y;
+  }
+  function birthYearOf(age, now) {
+    var n = Number(age);
+    if (!n || n < 1) return null;
+    return baseYear(now) - n + 1;
+  }
+  function ageFromBirthYear(year, now) {
+    var y = Number(year);
+    if (!y) return null;
+    return baseYear(now) - y + 1;
+  }
+  function birthYearLabel(age, now) {
+    var by = birthYearOf(age, now);
+    return by == null ? '' : String(by).slice(-2) + '년생';
+  }
+  /* 신청서 드롭다운 범위 — 20~41살 (2026년 기준 1986년생 ~ 2007년생) */
+  var AGE_MIN = 20, AGE_MAX = 41;
+  function birthYearRange(now) {
+    var y = baseYear(now);
+    return { min: y - AGE_MAX + 1, max: y - AGE_MIN + 1 };
+  }
+
+  /* 확정자 출생연도별 인원 — rows: [{ round_id, gender, age, cnt }]
+     같은 성별 안에서 가장 많은 인원을 100% 로 두고 가로 막대 길이를 정한다. */
+  function ageStatsFor(rows, roundId, gender, now) {
+    var map = {}, out = [];
+    (rows || []).forEach(function (r) {
+      if (!r) return;
+      var rid = r.roundId != null ? r.roundId : r.round_id;
+      if (rid !== roundId) return;
+      if (r.gender !== gender) return;
+      var cnt = Number(r.cnt != null ? r.cnt : r.count);
+      if (!(cnt > 0)) return;
+      var by = birthYearOf(r.age, now);
+      if (by == null) return;
+      if (map[by]) map[by].count += cnt;
+      else map[by] = { birthYear: by, label: String(by).slice(-2) + '년생', count: cnt, age: Number(r.age) };
+    });
+    Object.keys(map).forEach(function (k) { out.push(map[k]); });
+    /* 출생연도 오름차순(연장자 먼저) */
+    out.sort(function (a, b) { return a.birthYear - b.birthYear; });
+    var max = 0;
+    out.forEach(function (r) { if (r.count > max) max = r.count; });
+    out.forEach(function (r) { r.pct = max ? Math.round(r.count / max * 100) : 0; });
+    return out;
+  }
+  function ageStatTotal(list) {
+    var n = 0;
+    (list || []).forEach(function (r) { n += Number(r.count || 0); });
+    return n;
+  }
+
   /* ---------- 투표 · 매칭 ---------- */
   function voteOf(votes, appId) {
     var list = votes || [];
@@ -303,9 +363,11 @@ var Core = (function () {
     STATUS_LABEL: STATUS_LABEL,
     STATUS_ORDER: STATUS_ORDER,
     MBTI_TYPES: MBTI_TYPES,
+    AGE_MIN: AGE_MIN, AGE_MAX: AGE_MAX,
     ENTRY_OPEN_MIN: ENTRY_OPEN_MIN,
     startAt: startAt, entryOpensAt: entryOpensAt, entryPhase: entryPhase,
     appsFor: appsFor, assignedFor: assignedFor, slotApp: slotApp, nextFreeSlot: nextFreeSlot, seatsOf: seatsOf,
+    ageStatsFor: ageStatsFor, ageStatTotal: ageStatTotal,
     voteOf: voteOf, votesInRound: votesInRound, chosenBy: chosenBy, matchResult: matchResult, statsFor: statsFor,
     avoidTokens: avoidTokens, avoidConflictsFor: avoidConflictsFor,
     parseMemo: parseMemo, stringifyMemo: stringifyMemo,
@@ -313,7 +375,9 @@ var Core = (function () {
     util: {
       iso: iso, uid: uid, newToken: newToken, rand: rand, digits: digits, last4: last4, maskPhone: maskPhone,
       money: money, partnerGender: partnerGender, genderLabel: genderLabel, numLabel: numLabel,
-      dateLabel: dateLabel, hm: hm, clone: clone, normalizeMbti: normalizeMbti
+      dateLabel: dateLabel, hm: hm, clone: clone, normalizeMbti: normalizeMbti,
+      baseYear: baseYear, birthYearOf: birthYearOf, ageFromBirthYear: ageFromBirthYear,
+      birthYearLabel: birthYearLabel, birthYearRange: birthYearRange
     }
   };
 })();

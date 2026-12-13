@@ -157,6 +157,13 @@ def js(c, expr):
     return json.loads(c.eval("JSON.stringify(" + expr + ")"))
 
 
+def age_rows(c):
+    """일정 카드 나이 보기 패널의 (출생연도, 성별, 막대%, 인원) 목록"""
+    return re.findall(
+        r'<span class="age-yy">([^<]+)</span><span class="age-bar"><i class="([fm])" style="width:(\d+)%"></i></span>'
+        r'<span class="age-cnt">(\d+)명</span>', html_of(c))
+
+
 def main():
     c = build_ctx()
 
@@ -184,12 +191,87 @@ def main():
         actives = [lab for on, lab in items if on]
         check(f"{label} 탭만 활성", actives == [label], actives)
 
-    print("\n[신청 — 실제 DB 저장]")
+    print("\n[참가자 나이 보기 — 출생연도별 현황]")
+    h = html_of(c)
+    check("나이 보기 토글", 'data-act="round-age"' in h and "참가자 나이 보기" in h, h[:200])
+    check("기본은 접힌 상태", "age-panel" not in h)
+    check("일정 카드 클릭 대상", 'data-act="round-open"' in h and "round-card is-clickable" in h)
+    run(c, "round-age", **{"data-id": "r-1"})
+    h = html_of(c)
+    rows = age_rows(c)
+    check("펼치면 2열(여자·남자)", h.count('class="age-col ') == 2 and 'age-col f' in h and 'age-col m' in h, h[:300])
+    check("토글 문구가 ∧ 로", "참가자 나이 보기</span><span class=\"age-caret\" aria-hidden=\"true\">∧" in h, h[:400])
+    check("출생연도 행 8개", len(rows) == 8, rows)
+    check("남자 97년생 1명", ("97년생", "m", "100", "1") in rows, rows)
+    check("여자 99년생 1명", ("99년생", "f", "100", "1") in rows, rows)
+    check("공개 화면에 이름·연락처 없음", "정하윤" not in h and "010-1000" not in h)
+    c.eval("__mock.db.applications.filter(function(a){return a.id==='a-f2';})[0].age=28;")
+    run(c, "reload")
+    rows = age_rows(c)
+    check("같은 출생연도는 합산", ("99년생", "f", "100", "2") in rows, rows)
+    check("막대는 인원에 비례", ("97년생", "f", "50", "1") in rows, rows)
+    check("여자 합계 4명", '<div class="age-head f"><span>여자</span><span class="age-total">4명</span>' in html_of(c), html_of(c)[-400:])
+    c.eval("__mock.db.applications.filter(function(a){return a.id==='a-f2';})[0].age=29;")
+    print("\n[나이 보기 — SQL 미실행(404) 폴백]")
+    c.eval("__mock.setMissingRpc('get_round_age_stats', true);")
+    run(c, "reload")
+    h = html_of(c)
+    check("사이트는 그대로 뜰다", "다가오는 일정" in h and "1월 10일(일) 4:4 소개팅" in h, h[:200])
+    check("빈 상태 안내", h.count("아직 확정된 참가자가 없어요") == 2, h.count("아직 확정된 참가자가 없어요"))
+    check("빈 나이 데이터", js(c, "UI.view.ageStats") == [])
+    c.eval("__mock.setMissingRpc('get_round_age_stats', false);")
+    run(c, "reload")
+    check("복구 후 다시 집계", len(age_rows(c)) == 8)
+    run(c, "round-age", **{"data-id": "r-1"})
+
+    print("\n[일정 카드 클릭 → 신청서 이동 확인]")
+    run(c, "round-open", **{"data-id": "r-1"})
+    h = html_of(c)
+    check("확인 모달", "신청서로 이동할까요?" in h and "이동하기" in h and "취소" in h, h[:300])
+    check("모달에 일정 표시", "1월 10일(일) 19:00" in h, h[:400])
+    run(c, "apply-confirm-cancel")
+    check("취소하면 모달 닫힘", "신청서로 이동할까요?" not in html_of(c))
+    run(c, "round-age", **{"data-id": "r-1"})
+    check("나이 토글은 모달을 열지 않음", "신청서로 이동할까요?" not in html_of(c))
+    run(c, "round-open", **{"data-id": "r-1"})
+    run(c, "apply-confirm-go", **{"data-id": "r-1"})
+    h = html_of(c)
+    check("이동하기 → 신청 탭", "신청서 작성" in h, h[:200])
+    check("회차가 선택됨", js(c, "UI.view.form.roundId") == "r-1", js(c, "UI.view.form.roundId"))
+    check("모달 닫힘", "신청서로 이동할까요?" not in h)
+
+    print("\n[신청 — 참가 안내 게이트]")
     run(c, "mode", **{"data-mode": "apply"})
     h = html_of(c)
-    check("신청 폼", "4:4 소개팅 신청" in h and 'data-field="name"' in h)
+    check("안내가 먼저", "신청한 모든 분이 자동으로 참가 확정되는 것은 아닙니다." in h, h[:300])
+    check("안내 설명", "내부 기준에 따라 참가 여부가 결정될 수 있습니다" in h)
+    check("탈락 안내 아코디언", "참가 신청 및 탈락 안내" in h and "참가비를 100% 환불" in h)
+    ages_label = c.eval("(function(){var r=Core.util.birthYearRange();return String(r.max).slice(-2)+'년생 ~ '+String(r.min).slice(-2)+'년생';})()")
+    check("참가 안내 · 나이", ages_label in h, h[:400])
+    check("참가 안내 · 참가비", "30,000원 (남녀 동일)" in h)
+    check("참가 안내 · 장소", "서울대입구역 부근 (확정 후 개별 안내)" in h)
+    check("참가 안내 · 시간", "회차별 약 2시간 진행 (일정 참고)" in h)
+    check("수정 불가 경고", "*신청서 제출 후 수정은 불가합니다." in h)
+    check("확인 전에는 입력 폼 없음", 'data-field="name"' not in h)
+    run(c, "tab", **{"data-tab": "11"})
+    h = html_of(c)
+    check("1:1 안내는 무료", "무료 (유튜브 촬영 콘텐츠)" in h and "촬영 40~60분" in h, h[:400])
+    run(c, "tab", **{"data-tab": "44"})
+
+    print("\n[신청 — 실제 DB 저장]")
+    run(c, "apply-notice-ack")
+    h = html_of(c)
+    check("확인했습니다 → 입력 폼", "4:4 소개팅 신청" in h and 'data-field="name"' in h, h[:300])
+    check("확인 상태 세션 저장", c.eval("sessionStorage.getItem('numelti_notice_v1')") == "1")
+    check("출생연도 드롭다운", 'data-field="birthYear"' in h and "2007년생" in h and "1986년생" in h, h[:200])
+    check("나이 숫자 입력은 사라짐", 'data-field="age"' not in h)
     check("회차 선택지", "1월 10일(일)" in h)
-    c.eval("""UI.view.form = {name:'홍길동', gender:'M', age:31, phone:'010-5555-6666',
+    c.eval("UI.view.form.birthYear = '1998'; UI.render();")
+    check("출생연도 → 나이 힌트", "한국 나이 29살로 접수돼요" in html_of(c), html_of(c)[:200])
+    run(c, "mode", **{"data-mode": "intro"})
+    run(c, "mode", **{"data-mode": "apply"})
+    check("세션에서는 바로 폼", 'data-field="name"' in html_of(c) and "확인했습니다" not in html_of(c))
+    c.eval("""UI.view.form = {name:'홍길동', gender:'M', birthYear:'1996', phone:'010-5555-6666',
       region:'관악구 봉천동', job:'디자이너', mbti:'ENFP', roundId:'r-1', channel:'인스타',
       intro:'반갑습니다', hobbies:'러닝', ideal:'밝은 사람', allergies:'없음', avoidNote:'',
       privacy:true, refund:true, media:false};""")
@@ -199,17 +281,23 @@ def main():
     check("DB 에 저장됨", js(c, "__mock.db.applications.length") == 10, js(c, "__mock.db.applications.length"))
     row = js(c, "__mock.db.applications.slice(-1)[0]")
     check("저장된 값(이름·MBTI·라운드)", row["name"] == "홍길동" and row["mbti"] == "ENFP" and row["round_id"] == "r-1", row)
+    expect_age = js(c, "Core.util.ageFromBirthYear(1996)")
+    check("출생연도 → 기존 age 로 저장", row["age"] == expect_age, (row.get("age"), expect_age))
     check("계좌 = 국민은행 실제 계좌", "국민은행 250537-04-008302 · 예금주 길홍우(뜨물)" in h, h[h.find("acct"):][:160])
     check("예시 계좌 문구 없음", "예시 계좌" not in h and "토스뱅크" not in h)
     check("입금자명 안내", "홍길동" in h and "입금자명" in h)
     check("환불 규정", "참가비 100% 환불" in h)
     check("입장 안내", "이름 + 휴대폰 뒷 4자리" in h)
 
-    print("\n[중복 신청 차단]")
+    print("\n[중복 신청 차단 · 출생연도 필수]")
     run(c, "apply-again")
-    c.eval("""UI.view.form = {name:'홍길동', gender:'M', age:31, phone:'010-5555-6666',
+    c.eval("""UI.view.form = {name:'홍길동', gender:'M', phone:'010-5555-6666',
       region:'', job:'', mbti:'', roundId:'r-1', channel:'인스타', intro:'또 신청',
       hobbies:'', ideal:'', allergies:'', avoidNote:'', privacy:true, refund:true, media:false};""")
+    run(c, "apply-submit")
+    check("출생연도 없으면 막힘", "출생연도를 선택해 주세요" in html_of(c), html_of(c)[:200])
+    check("출생연도 없으면 저장 안 됨", js(c, "__mock.db.applications.length") == 10)
+    c.eval("UI.view.form.birthYear = '1996'; UI.view.formError = ''; UI.render();")
     run(c, "apply-submit")
     check("같은 번호 재신청 차단", "이미 같은 회차에 신청된 번호" in html_of(c), html_of(c)[:200])
     check("중복은 저장 안 됨", js(c, "__mock.db.applications.length") == 10)
@@ -327,6 +415,7 @@ def main():
     h = html_of(c)
     check("신청자 개인정보", "이준호" in h and "010-1000-0002" in h)
     check("MBTI 표시", "ENFJ" in h)
+    check("신청자 목록에 출생연도", js(c, "Core.util.birthYearLabel(30)") + " (30세)" in h, h[:400])
     check("입금 체크박스", 'data-act="admin-paid"' in h)
     c.eval("__mock.db.applications.filter(function(a){return a.id==='a-wait';})[0].avoid_note='정하윤 이름 겹침';")
     run(c, "admin-refresh")
