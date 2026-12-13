@@ -1,0 +1,319 @@
+/* ============================================================
+   Core — 순수 규칙·표시 유틸 (DOM·저장소·네트워크 없음)
+   화면(UI)은 이 규칙들과 API 를 통해서만 데이터를 다룬다.
+   ============================================================ */
+var Core = (function () {
+  'use strict';
+
+  var STATUS_LABEL = {
+    open: '모집중',
+    voting: '진행중 (투표 열림)',
+    revealed: '결과공개',
+    closed: '회차종료 (QR 만료)'
+  };
+  var STATUS_ORDER = ['open', 'voting', 'revealed', 'closed'];
+
+  var MBTI_TYPES = ['ISTJ','ISFJ','INFJ','INTJ','ISTP','ISFP','INFP','INTP',
+    'ESTP','ESFP','ENFP','ENTP','ESTJ','ESFJ','ENFJ','ENTJ'];
+
+  /* ---------- 유틸 ---------- */
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function iso(d) {
+    d = d || new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+      'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+  var ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  function rand(n, alphabet) {
+    var out = '', i, buf;
+    alphabet = alphabet || ID_ALPHABET;
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      buf = new Uint8Array(n);
+      crypto.getRandomValues(buf);
+      for (i = 0; i < n; i++) out += alphabet.charAt(buf[i] % alphabet.length);
+      return out;
+    }
+    for (i = 0; i < n; i++) out += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+    return out;
+  }
+  function uid(prefix) {
+    return (prefix || 'x') + '-' + Date.now().toString(36) + rand(5);
+  }
+  var TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function newToken() { return rand(8, TOKEN_ALPHABET); }
+  function digits(s) { return String(s == null ? '' : s).replace(/[^0-9]/g, ''); }
+  function last4(phone) { return digits(phone).slice(-4); }
+  function maskPhone(phone) {
+    var d = digits(phone);
+    if (d.length < 7) return phone || '';
+    return d.slice(0, 3) + '-****-' + d.slice(-4);
+  }
+  function money(n) { return String(Number(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원'; }
+  function partnerGender(g) { return g === 'M' ? 'F' : 'M'; }
+  function genderLabel(g) { return g === 'M' ? '남자' : '여자'; }
+  function numLabel(g, n) { return genderLabel(g) + ' ' + n + '번'; }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function dateLabel(isoDate) {
+    if (!isoDate) return '';
+    var parts = String(isoDate).split('-');
+    if (parts.length !== 3) return isoDate;
+    var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    var wd = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+    return Number(parts[1]) + '월 ' + Number(parts[2]) + '일(' + wd + ')';
+  }
+  function hm(d) {
+    if (!d) return '';
+    var t = d instanceof Date ? d : new Date(d);
+    if (isNaN(t.getTime())) return '';
+    return pad2(t.getHours()) + ':' + pad2(t.getMinutes());
+  }
+  function normalizeMbti(v) {
+    var t = String(v == null ? '' : v).trim().toUpperCase();
+    return MBTI_TYPES.indexOf(t) >= 0 ? t : '';
+  }
+
+  /* ---------- 입장 시각 ----------
+     본 행사(투표·매칭) 입장은 행사 시작 30분 전부터 열린다.
+     그 전에는 참가자에게 본 행사 화면 대신 '신청 확인 내역'만 보여 준다. */
+  var ENTRY_OPEN_MIN = 30;
+  function startAt(round) {
+    if (!round) return null;
+    var d = String(round.date || '').split('-');
+    if (d.length !== 3) return null;
+    var t = String(round.time || '19:00').split(':');
+    var hh = Number(t[0]), mm = Number(t[1] || 0);
+    if (isNaN(hh)) hh = 19;
+    if (isNaN(mm)) mm = 0;
+    return new Date(Number(d[0]), Number(d[1]) - 1, Number(d[2]), hh, mm, 0, 0);
+  }
+  function entryOpensAt(round) {
+    var s = startAt(round);
+    if (!s) return null;
+    return new Date(s.getTime() - ENTRY_OPEN_MIN * 60000);
+  }
+  /* 'preview' = 본 행사 전(신청 확인 내역) · 'live' = 본 행사 입장 */
+  function entryPhase(round, now) {
+    if (!round) return 'live';
+    if (round.status !== 'open') return 'live';
+    var opens = entryOpensAt(round);
+    if (!opens) return 'live';
+    var t = now instanceof Date ? now.getTime() : (now ? new Date(now).getTime() : Date.now());
+    if (isNaN(t)) t = Date.now();
+    return t < opens.getTime() ? 'preview' : 'live';
+  }
+
+  /* ---------- 명단 · 배치 ---------- */
+  function appsFor(apps, roundId) {
+    return (apps || []).filter(function (a) { return a.roundId === roundId; });
+  }
+  function assignedFor(apps, roundId) {
+    var list = appsFor(apps, roundId).filter(function (a) { return a.number != null; });
+    list.sort(function (a, b) {
+      if (a.gender !== b.gender) return a.gender === 'M' ? -1 : 1;
+      return a.number - b.number;
+    });
+    return list;
+  }
+  function slotApp(apps, roundId, gender, number) {
+    var list = appsFor(apps, roundId);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].gender === gender && Number(list[i].number) === Number(number)) return list[i];
+    }
+    return null;
+  }
+  function nextFreeSlot(apps, roundId, gender) {
+    for (var n = 1; n <= 4; n++) if (!slotApp(apps, roundId, gender, n)) return n;
+    return null;
+  }
+  function seatsOf(apps, roundId) {
+    var list = appsFor(apps, roundId);
+    var count = function (g) {
+      return list.filter(function (a) { return a.gender === g && a.confirmed; }).length;
+    };
+    return { M: count('M'), F: count('F') };
+  }
+
+  /* ---------- 투표 · 매칭 ---------- */
+  function voteOf(votes, appId) {
+    var list = votes || [];
+    for (var i = 0; i < list.length; i++) if (list[i].voterId === appId) return list[i];
+    return null;
+  }
+  function votesInRound(votes, roundId) {
+    return (votes || []).filter(function (v) { return v.roundId === roundId; });
+  }
+  function chosenBy(app, apps, votes) {
+    var out = [];
+    if (!app || app.number == null) return out;
+    var list = votes || [];
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (v.roundId !== app.roundId || Number(v.targetNumber) !== Number(app.number)) continue;
+      var voter = null;
+      for (var j = 0; j < apps.length; j++) if (apps[j].id === v.voterId) voter = apps[j];
+      if (!voter || voter.gender === app.gender) continue;
+      out.push(voter);
+    }
+    return out;
+  }
+  function matchResult(app, apps, votes) {
+    if (!app || app.number == null) return { kind: 'unassigned', myChoice: null, target: null, mutual: null, chosen: [] };
+    var vote = voteOf(votes, app.id);
+    var mine = null, target = null;
+    if (vote) {
+      mine = Number(vote.targetNumber);
+      for (var i = 0; i < apps.length; i++) {
+        if (apps[i].roundId === app.roundId && apps[i].gender === partnerGender(app.gender) && Number(apps[i].number) === mine) target = apps[i];
+      }
+    }
+    var chosen = chosenBy(app, apps, votes);
+    var mutual = null;
+    if (target) {
+      var theirVote = voteOf(votes, target.id);
+      if (theirVote && Number(theirVote.targetNumber) === Number(app.number)) mutual = target;
+    }
+    var kind;
+    if (!vote) kind = 'novote';
+    else if (mutual) kind = 'success';
+    else if (chosen.length) kind = 'almost';
+    else kind = 'none';
+    return { kind: kind, myChoice: mine, target: target, mutual: mutual, chosen: chosen };
+  }
+  function statsFor(apps, votes, roundId) {
+    var list = appsFor(apps, roundId);
+    var confirmed = list.filter(function (a) { return a.confirmed; });
+    var paid = list.filter(function (a) { return a.paid; });
+    var assigned = list.filter(function (a) { return a.number != null; });
+    var cast = votesInRound(votes, roundId).filter(function (v) {
+      return assigned.some(function (a) { return a.id === v.voterId; });
+    });
+    return {
+      apps: list.length, confirmed: confirmed.length, paid: paid.length,
+      assigned: assigned.length, votes: cast.length, slots: 8
+    };
+  }
+
+  /* ---------- 회피 메모 ----------
+     쉼표·슬래시·가운뎃점·괄호·공백으로 구분, 2글자 이상 토큰만 */
+  function avoidTokens(note) {
+    var seen = {};
+    return String(note || '')
+      .split(/[\s,\/\\|;:·ㆍ・、，()\[\]{}\-–—_]+/)
+      .map(function (t) { return t.trim(); })
+      .filter(function (t) {
+        if (t.replace(/\s+/g, '').length < 2) return false;
+        if (/^[0-9]+$/.test(t)) return false;
+        if (seen[t]) return false;
+        seen[t] = true;
+        return true;
+      });
+  }
+  function avoidConflictsFor(apps, roundId) {
+    var list = appsFor(apps, roundId);
+    var out = [];
+    list.forEach(function (a) {
+      var note = String(a.avoidNote || '').trim();
+      if (!note) return;
+      var noteDigits = note.replace(/\D+/g, '');
+      var tokens = avoidTokens(note);
+      list.forEach(function (b) {
+        if (a.id === b.id) return;
+        var bName = String(b.name || '').trim();
+        var bLast4 = last4(b.phone);
+        var hitName = bName.length >= 2 && note.indexOf(bName) !== -1;
+        var hitLast4 = bLast4.length === 4 && noteDigits.indexOf(bLast4) !== -1;
+        if (hitName) {
+          out.push({ requester: a, target: b, reason: '이름 일치(' + bName + ')' });
+          return;
+        }
+        if (hitLast4) {
+          out.push({ requester: a, target: b, reason: '뒷4자리 일치(' + bLast4 + ')' });
+          return;
+        }
+        var info = String(b.job || '') + ' ' + String(b.region || '');
+        for (var i = 0; i < tokens.length; i++) {
+          if (info.indexOf(tokens[i]) !== -1) {
+            out.push({ requester: a, target: b, reason: '회사/학교·정보 일치(' + tokens[i] + ')' });
+            return;
+          }
+        }
+      });
+    });
+    return out;
+  }
+
+  /* ---------- 메모(상대 번호별) ----------
+     DB 의 applications.memo 한 칸에 JSON 으로 담는다. */
+  function parseMemo(raw) {
+    if (!raw) return {};
+    if (typeof raw === 'object') return raw;
+    try {
+      var o = JSON.parse(raw);
+      if (o && typeof o === 'object') return o;
+    } catch (e) { /* 예전 값이 일반 텍스트면 1번 칸으로 */ }
+    return { '1': String(raw) };
+  }
+  function stringifyMemo(memos) {
+    var out = {}, any = false;
+    Object.keys(memos || {}).forEach(function (k) {
+      var v = String(memos[k] == null ? '' : memos[k]);
+      if (v.trim()) { out[k] = v; any = true; }
+    });
+    return any ? JSON.stringify(out) : '';
+  }
+
+  /* ---------- 신청 검증 ---------- */
+  function validateApplication(data, round) {
+    if (!round) return { ok: false, reason: '신청할 회차를 선택해 주세요', field: 'roundId' };
+    var name = String(data.name || '').trim();
+    var phone = String(data.phone || '').trim();
+    if (!name) return { ok: false, reason: '이름을 입력해 주세요', field: 'name' };
+    if (data.gender !== 'M' && data.gender !== 'F') return { ok: false, reason: '성별을 선택해 주세요', field: 'gender' };
+    var age = Number(data.age);
+    if (!(age >= 19 && age <= 60)) return { ok: false, reason: '나이를 확인해 주세요 (19~60세)', field: 'age' };
+    if (digits(phone).length < 10) return { ok: false, reason: '휴대폰 번호를 정확히 입력해 주세요', field: 'phone' };
+    if (!data.consentPrivacy) return { ok: false, reason: '개인정보 수집·이용 동의가 필요합니다', field: 'consentPrivacy' };
+    if (!data.consentRefund) return { ok: false, reason: '환불 규정 동의가 필요합니다', field: 'consentRefund' };
+    if (round.type === '11' && !data.consentMedia) {
+      return { ok: false, reason: '1:1 촬영은 초상권·2차 편집 동의가 필요합니다', field: 'consentMedia' };
+    }
+    return { ok: true };
+  }
+
+  function csvFor(round, apps) {
+    var head = ['신청일시', '회차', '번호', '이름', '성별', '나이', '연락처', '거주지역', '직업', '한줄소개',
+      '취미', '이상형', 'MBTI', '지인회피', '알레르기', '유입채널', '입금', '확정', '촬영동의'];
+    var rows = [head.join(',')];
+    appsFor(apps, round ? round.id : null).forEach(function (a) {
+      rows.push([
+        String(a.createdAt || '').replace('T', ' ').slice(0, 16), round ? round.title : '',
+        a.number == null ? '' : numLabel(a.gender, a.number),
+        a.name, a.gender === 'M' ? '남' : '여', a.age, a.phone, a.region, a.job, a.intro, a.hobbies,
+        a.ideal, a.mbti || '', a.avoidNote || (a.avoidFriends ? 'Y' : 'N'), a.allergies, a.channel,
+        a.paid ? 'Y' : 'N', a.confirmed ? 'Y' : 'N', a.consentMedia ? 'Y' : 'N'
+      ].map(function (v) {
+        var s = String(v == null ? '' : v);
+        return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(','));
+    });
+    return rows.join('\n');
+  }
+
+  return {
+    STATUS_LABEL: STATUS_LABEL,
+    STATUS_ORDER: STATUS_ORDER,
+    MBTI_TYPES: MBTI_TYPES,
+    ENTRY_OPEN_MIN: ENTRY_OPEN_MIN,
+    startAt: startAt, entryOpensAt: entryOpensAt, entryPhase: entryPhase,
+    appsFor: appsFor, assignedFor: assignedFor, slotApp: slotApp, nextFreeSlot: nextFreeSlot, seatsOf: seatsOf,
+    voteOf: voteOf, votesInRound: votesInRound, chosenBy: chosenBy, matchResult: matchResult, statsFor: statsFor,
+    avoidTokens: avoidTokens, avoidConflictsFor: avoidConflictsFor,
+    parseMemo: parseMemo, stringifyMemo: stringifyMemo,
+    validateApplication: validateApplication, csvFor: csvFor,
+    util: {
+      iso: iso, uid: uid, newToken: newToken, rand: rand, digits: digits, last4: last4, maskPhone: maskPhone,
+      money: money, partnerGender: partnerGender, genderLabel: genderLabel, numLabel: numLabel,
+      dateLabel: dateLabel, hm: hm, clone: clone, normalizeMbti: normalizeMbti
+    }
+  };
+})();

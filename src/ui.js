@@ -1,0 +1,1807 @@
+/* ============================================================
+   UI — 화면 조립과 이벤트 (Core · API · QR)
+   탭: 소개 · 신청 · 투표·매칭 (+ 운영자: 이메일 로그인 후)
+   실제 배포 URL: ?mode=admin · #admin · ?join=공통코드
+   ============================================================ */
+var UI = (function () {
+  'use strict';
+
+  var ENTRY_KEY = 'numelti_entry_v1';
+
+  var view = {
+    mode: 'intro',
+    tab: '44',
+    ready: false, loading: false, loadError: '', busy: '',
+    rounds: [], seats: {},
+
+    form: { gender: '', avoidNote: '', media: false, privacy: false, refund: false, roundId: '', channel: '인스타', mbti: '' },
+    formError: '', submitting: false, submitted: null,
+
+    adminEmail: '', adminPw: '', adminError: '', adminBusy: false,
+    adminRounds: [], adminRoundId: null, adminTab: 'rounds',
+    adminApps: [], adminVotes: [], adminInterests: [],
+    adminNewRound: false, roundForm: {}, roundError: '',
+
+    joinCode: '', entryRoundId: '', entryName: '', entryPhone: '',
+    entryError: '', entryLoading: false, entry: null,
+    memo: {}, votePick: null, resultOpen: false,
+
+    qr: null, printSheet: false, toast: ''
+  };
+  var booted = false;
+
+  /* ---------- 유틸 ---------- */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function money(n) { return Core.util.money(n); }
+  function hm(d) { return Core.util.hm(d); }
+  function timeAdd(t, mins) {
+    var p = String(t || '19:00').split(':');
+    var total = Number(p[0]) * 60 + Number(p[1] || 0) + mins;
+    total = ((total % 1440) + 1440) % 1440;
+    var h = Math.floor(total / 60), m = total % 60;
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+  }
+  function baseUrl() {
+    var href = 'index.html';
+    try { href = location.href; } catch (e) {}
+    return href.split('#')[0].split('?')[0];
+  }
+  function joinLink(code) { return baseUrl() + '?join=' + encodeURIComponent(code); }
+  function store() {
+    try { return typeof sessionStorage !== 'undefined' ? sessionStorage : null; } catch (e) { return null; }
+  }
+  function readCreds() {
+    var s = store();
+    if (!s) return null;
+    try { var raw = s.getItem(ENTRY_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  }
+  function saveCreds(c) {
+    var s = store();
+    if (!s) return;
+    try { s.setItem(ENTRY_KEY, JSON.stringify(c)); } catch (e) {}
+  }
+  function clearCreds() {
+    var s = store();
+    if (!s) return;
+    try { s.removeItem(ENTRY_KEY); } catch (e) {}
+  }
+
+  function roundOf(id, list) {
+    var arr = list || view.rounds;
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return arr[i];
+    return null;
+  }
+  function adminRoundOf(id) { return roundOf(id, view.adminRounds); }
+  function appOf(id) {
+    for (var i = 0; i < view.adminApps.length; i++) if (view.adminApps[i].id === id) return view.adminApps[i];
+    return null;
+  }
+  function firstRoundOf(type) {
+    for (var i = 0; i < view.rounds.length; i++) {
+      if (view.rounds[i].type === type && view.rounds[i].status !== 'closed') return view.rounds[i];
+    }
+    return null;
+  }
+  function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 0 }; }
+
+  function statusPill(round) {
+    return '<span class="pill ' + esc(round.status) + '">' + esc(Core.STATUS_LABEL[round.status] || round.status) + '</span>';
+  }
+  function lockLabel(round) {
+    if (round.status === 'closed') return '회차 종료';
+    if (round.entryLock === 'locked') return '일시 잠금';
+    return '입장 허용';
+  }
+
+  /* ---------- 라우팅 ----------
+     일반 화면: #intro · #apply · #vote · ?join=코드
+     운영자 모드: ?mode=admin 또는 #admin 에서만. 해시가 우선. */
+  function parseRoute() {
+    var search = '', hash = '';
+    try { search = location.search || ''; hash = (location.hash || '').replace(/^#\/?/, ''); } catch (e) {}
+    var q = {};
+    if (search.charAt(0) === '?') {
+      search.slice(1).split('&').forEach(function (kv) {
+        if (!kv) return;
+        var i = kv.indexOf('='), k = decodeURIComponent(i < 0 ? kv : kv.slice(0, i));
+        q[k] = i < 0 ? '' : decodeURIComponent(kv.slice(i + 1));
+      });
+    }
+    if (hash === 'admin') { view.mode = 'admin'; return; }
+    if (hash === 'apply') { view.mode = 'apply'; return; }
+    if (hash === 'intro') { view.mode = 'intro'; return; }
+    if (hash === 'vote' || hash === 'entry' || hash === 'join') { view.mode = 'vote'; return; }
+    if (hash) { view.mode = 'intro'; return; }
+    if (q.mode === 'admin') { view.mode = 'admin'; return; }
+    if (q.join) { view.mode = 'vote'; view.joinCode = String(q.join).toUpperCase(); return; }
+    view.mode = 'intro';
+  }
+
+  function setHash(mode) {
+    var hash = '#' + mode;
+    try {
+      if (location.hash !== hash) {
+        if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', hash);
+        else location.hash = hash;
+      }
+    } catch (e) {}
+  }
+  function go(mode) {
+    view.mode = mode;
+    setHash(mode);
+    render();
+    try { window.scrollTo(0, 0); } catch (e) {}
+  }
+
+  /* ---------- 토스트 / 복사 ---------- */
+  function toast(msg) {
+    view.toast = msg;
+    render();
+    if (typeof setTimeout === 'function') setTimeout(function () { view.toast = ''; render(); }, 2600);
+  }
+  function fallbackCopy(text, done) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      done();
+    } catch (e) { toast('자동 복사가 안 돼요. 길게 눌러 복사해 주세요.'); }
+  }
+  function copy(text, msg) {
+    var done = function () { toast(msg || '복사했어요'); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+        return;
+      }
+    } catch (e) { /* fallback */ }
+    fallbackCopy(text, done);
+  }
+  function confirmOk(msg) {
+    try { if (typeof window !== 'undefined' && window.confirm) return window.confirm(msg); } catch (e) {}
+    return true;
+  }
+
+  /* ---------- 데이터 ---------- */
+  async function loadPublic() {
+    view.loading = true; view.loadError = '';
+    render();
+    try {
+      var res = await Promise.all([API.listRounds(), API.seatCounts()]);
+      view.rounds = res[0] || [];
+      view.seats = res[1] || {};
+      view.ready = true;
+    } catch (e) {
+      view.loadError = e.message || '일정을 불러오지 못했어요.';
+    }
+    view.loading = false;
+    render();
+  }
+
+  function normalizeEntry(res) {
+    var out = res || { ok: false };
+    if (out.ok && out.round && out.app) {
+      out.app.roundId = out.round.id;
+      out.app.memo = out.app.memo || '';
+    }
+    return out;
+  }
+
+  async function doLookup(roundId, name, phone) {
+    view.entryLoading = true; view.entryError = ''; view.busy = 'entry';
+    render();
+    try {
+      var res = normalizeEntry(await API.lookup(roundId, name, phone));
+      view.entry = res;
+      if (res.ok) {
+        view.memo = Core.parseMemo(res.app.memo);
+        saveCreds({ roundId: roundId, name: name, phone: phone });
+        view.resultOpen = false;
+      } else {
+        view.entryError = res.reason || '입장할 수 없어요. 진행자에게 문의해 주세요.';
+      }
+    } catch (e) {
+      view.entryError = e.message || '입장 정보를 확인하지 못했어요.';
+    }
+    view.entryLoading = false; view.busy = '';
+    render();
+  }
+
+  async function reloadEntry() {
+    var creds = readCreds();
+    if (!creds) return;
+    await doLookup(creds.roundId, creds.name, creds.phone);
+  }
+
+  async function loadAdmin() {
+    if (!API.isSignedIn()) return;
+    view.adminBusy = true; view.adminError = '';
+    render();
+    try {
+      view.adminRounds = await API.adminRounds();
+      if (!view.adminRounds.length) {
+        view.adminRoundId = null; view.adminApps = []; view.adminVotes = []; view.adminInterests = [];
+      } else {
+        if (!adminRoundOf(view.adminRoundId)) view.adminRoundId = view.adminRounds[0].id;
+        await loadAdminRound(view.adminRoundId, true);
+      }
+    } catch (e) {
+      view.adminError = e.message || '운영자 데이터를 불러오지 못했어요.';
+      if (e.status === 401) { view.adminError = '로그인이 만료됐어요. 다시 로그인해 주세요.'; }
+    }
+    view.adminBusy = false;
+    render();
+  }
+
+  async function loadAdminRound(id, noRender) {
+    var res = await Promise.all([
+      API.adminApplications(id), API.adminVotes(id), API.adminInterests(id)
+    ]);
+    view.adminApps = res[0] || [];
+    view.adminVotes = res[1] || [];
+    view.adminInterests = res[2] || [];
+    if (!noRender) render();
+  }
+
+  /* ============================================================
+     상단
+     ============================================================ */
+  function navTabs() {
+    var tabs = [['intro', '소개'], ['apply', '신청'], ['vote', '투표·매칭']];
+    if (API.isSignedIn() || view.mode === 'admin') tabs.push(['admin', '운영자']);
+    return tabs;
+  }
+  function tabButton(key, label) {
+    var on = view.mode === key;
+    return '<button type="button" class="' + (on ? 'on' : '') + '" aria-current="' + (on ? 'page' : 'false') +
+      '" data-act="mode" data-mode="' + key + '">' + label + '</button>';
+  }
+  function adminBar() {
+    return '<div class="admin-bar">' +
+      '<b>ADMIN</b><span class="sep">·</span><span>운영자 모드</span>' +
+      '<span class="sep">·</span><button type="button" data-act="mode" data-mode="intro">사이트 보기</button>' +
+      (API.isSignedIn()
+        ? '<span class="sep">·</span><button type="button" data-act="admin-refresh">새로고침</button>' +
+          '<span class="sep">·</span><button type="button" data-act="admin-logout">로그아웃</button>'
+        : '') +
+      '</div>';
+  }
+  function headerInner() {
+    var html = (view.mode === 'admin') ? adminBar() : '';
+    html += '<nav class="tabs">' + navTabs().map(function (t) { return tabButton(t[0], t[1]); }).join('') + '</nav>';
+    return html;
+  }
+  function toastHtml() {
+    return view.toast ? '<div class="toast" data-act="toast-close">' + esc(view.toast) + '</div>' : '';
+  }
+  function foot() {
+    return '<div class="foot">누멜티 · 서울대입구 4:4 소개팅 &amp; 1:1 촬영 콘텐츠<br>' +
+      '문의 · 카카오톡 @누멜티 · 070-8979-4818<br>' +
+      '개인정보는 행사 종료 후 30일 이내 파기됩니다.</div>';
+  }
+  function loadingCard(text) {
+    return '<div class="card center muted">' + esc(text || '불러오는 중…') + '</div>';
+  }
+  function errorCard(msg) {
+    return '<div class="card center"><div class="form-error">' + esc(msg) + '</div>' +
+      '<div class="mt16"><button class="btn ghost sm" data-act="reload">다시 시도</button></div></div>';
+  }
+
+  /* ============================================================
+     소개
+     ============================================================ */
+  function introView() {
+    var html = '<div class="wrap">' + hero() + upcoming() + howSection() + whySection() + faqSection() + oneOnOneBand() + foot() + '</div>';
+    html += ctaDock();
+    return html;
+  }
+  function hero() {
+    var img = (typeof HERO_IMG !== 'undefined' && HERO_IMG) ? HERO_IMG : '';
+    return '<section class="hero">' +
+      (img ? '<div class="hero-photo"><img src="' + img + '" alt="단백질 쉐이크와 디저트"></div>' : '') +
+      '<div class="kicker">서울대입구 4:4 로테이션 소개팅</div>' +
+      '<h1>25분씩 네 번,<br><em>마음이 가는 사람</em> 찾기</h1>' +
+      '<p class="hero-sub">남자 4명, 여자 4명. 모든 상대와 한 번씩<br>천천히 대화하는 소규모 소개팅이에요.</p>' +
+      '<div class="chips">' +
+      chip('📍', '서울대입구역 인근') +
+      chip('👥', '남자 4 · 여자 4') +
+      chip('🧾', '참가비 30,000원') +
+      chip('⏱', '2시간') +
+      '</div>' +
+      '<div class="mt16"><button type="button" class="btn ghost" data-act="intro-apply" data-id="__11__">🎬 유튜브 촬영 1:1 소개팅 무료 신청하기</button></div>' +
+      '</section>';
+  }
+  function chip(icon, text) {
+    return '<span class="chip"><span aria-hidden="true">' + icon + '</span>' + esc(text) + '</span>';
+  }
+  function upcoming() {
+    if (!view.ready && view.loading) {
+      return '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2>' + '<div class="mt16">' + loadingCard('일정을 불러오는 중…') + '</div></section>';
+    }
+    if (view.loadError) {
+      return '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2><div class="mt16">' + errorCard(view.loadError) + '</div></section>';
+    }
+    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type !== '11'; });
+    var html = '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2>' +
+      '<p class="sec-sub">입금 확인된 자리만큼 실시간으로 줄어요. 다 차면 다음 회차로 안내드려요.</p>';
+    if (!rounds.length) {
+      html += '<div class="card mt16 center muted">지금은 모집 중인 일정이 없어요. 다음 회차를 기다려 주세요.</div>';
+    }
+    rounds.forEach(function (r) { html += roundCard(r); });
+    return html + '</section>';
+  }
+  function roundCard(r) {
+    var s = seatsFor(r);
+    var is11 = r.type === '11';
+    var cap = is11 ? 1 : 4;
+    var leftM = Math.max(0, cap - s.M), leftF = Math.max(0, cap - s.F);
+    var badge = r.status === 'open' ? '잔여 일정' : r.status === 'voting' ? '진행 중' : '결과 공개';
+    return '<div class="round-card">' +
+      '<div class="rc-top"><div><div class="rc-title">' + esc(Core.util.dateLabel(r.date)) + ' ' +
+      (is11 ? '1:1 촬영' : '4:4 소개팅') + '</div>' +
+      '<div class="rc-when">🕑 ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
+      '<span class="rc-badge">' + badge + '</span></div>' +
+      (is11 ? '<p class="tiny muted mt12">촬영 40~60분 · 참가비 무료 · 편집본 누멜티 채널 업로드</p>' : '') +
+      '<div class="seats">' +
+      seatBar('여자', leftF, s.F, cap) + seatBar('남자', leftM, s.M, cap) +
+      '</div>' +
+      '<button class="rc-btn" data-act="intro-apply" data-id="' + esc(r.id) + '">이 일정 신청하기</button>' +
+      '</div>';
+  }
+  function seatBar(label, left, taken, cap) {
+    cap = cap || 4;
+    var pct = Math.min(100, taken / cap * 100);
+    return '<div class="seat"><div class="sl"><span>' + label + '</span>' +
+      '<span><b>' + left + '자리 남음</b> <span class="muted">' + taken + ' / ' + cap + '</span></span></div>' +
+      '<div class="bar"><i style="width:' + pct + '%"></i></div></div>';
+  }
+  function howSection() {
+    var items = [
+      ['🍨', '1. 자기소개서 작성', '좋아하는 디저트 취향까지. 첫 대화의 소재가 돼요.'],
+      ['💬', '2. 4:4 로테이션 대화', '자리를 옮겨 가며 모든 상대와 한 번씩, 25분 동안 대화해요.'],
+      ['🗳', '3. 마음 투표', '끝나면 마음이 가는 번호 하나에 조용히 투표해요.'],
+      ['💌', '4. 매칭 결과 확인', '서로 선택한 사이만 연락처가 열려요. 결과는 현장 QR로 확인해요.']
+    ];
+    return '<section class="sec"><h2 class="sec-title">이렇게 진행돼요</h2>' +
+      '<p class="sec-sub">2시간 동안 여덟 명이서, 서두르지 않고 이야기해요.</p>' +
+      items.map(function (it) {
+        return '<div class="how-card mt12"><div class="how-ico">' + it[0] + '</div><div><b>' + it[1] + '</b><p>' + it[2] + '</p></div></div>';
+      }).join('') + '</section>';
+  }
+  function whySection() {
+    var items = [
+      ['👥', '이름을 다 외울 수 있는 4:4', '수십 명이 모이는 행사와 달리 여덟 명만 모여요. 한 사람 한 사람과 제대로 이야기할 수 있어요.'],
+      ['🍦', '누멜티 쉐이크와 디저트', '대화 사이에 그래놀라젤라또 단백질 쉐이크가 나와요. 어색한 침묵도 달콤해집니다.'],
+      ['🚫', '술 없이, 가볍게', '저녁이든 주말 낮이든 술 없이 진행해요. 다음 날 일정 걱정 없이 오세요.'],
+      ['🛡', '아는 사람 피하기', '신청서에 피하고 싶은 지인 · 회사 · 학교를 적으면 운영자가 같은 일정 배정을 조율해요.'],
+      ['💸', '부담 없는 참가비', '남녀 동일 30,000원. 쉐이크와 디저트, 2시간의 대화가 포함돼요.']
+    ];
+    return '<section class="sec"><h2 class="sec-title">누멜티는 뭐가 다를까요?</h2>' +
+      items.map(function (it) {
+        return '<div class="why-card mt12"><div class="how-ico">' + it[0] + '</div><div><b>' + it[1] + '</b><p>' + it[2] + '</p></div></div>';
+      }).join('') + '</section>';
+  }
+  function faqSection() {
+    var items = [
+      ['정확한 장소는 어디인가요?', '서울대입구역 4번 출구 도보 1분 거리의 모임공간이에요. 정확한 장소와 입장 링크는 참가가 확정된 분께 개별로 보내드려요.'],
+      ['몇 명이서 진행되나요?', '남자 4명 · 여자 4명, 여덟 명이서 2시간 동안 진행해요. 25분씩 네 번, 모든 상대와 대화해요.'],
+      ['인원이 다 차지 않으면 어떻게 되나요?', '성비가 맞춰지지 않으면 전액 환불해 드리고, 다음 회차 우선권을 드려요. 확정 전에 안내드립니다.'],
+      ['혼자 가도 괜찮나요?', '대부분 혼자 오세요. 도착하면 운영자가 번호표를 드리고 자리를 안내해 드려요.'],
+      ['나이 기준이 있나요?', '20대 후반~30대 초반을 중심으로 모집해요. 신청서 내용을 보고 회차별로 성비와 나이대를 맞춰요.'],
+      ['참가비와 환불은 어떻게 되나요?', '참가비 30,000원을 신청할 때 전액 입금하면 확정돼요. 행사 3일 전까지 100% 환불, 2일 전부터와 당일 취소·노쇼는 환불이 어려워요.'],
+      ['투표와 매칭은 어떻게 이뤄지나요?', '현장에서 받은 QR로 입장해 마지막에 번호로 투표해요. 서로 선택하면 연락처가 열려요. 매칭이 안 돼도 나를 선택한 사람이 있으면 알려드려요.'],
+      ['술을 마셔야 하나요?', '아니요. 술 없이 진행하고, 누멜티 쉐이크와 디저트를 함께 나눠요.']
+    ];
+    return '<section class="sec"><h2 class="sec-title">자주 묻는 질문</h2><div class="faq">' +
+      items.map(function (it) {
+        return '<details><summary>Q. ' + esc(it[0]) + '</summary><div class="a">' + esc(it[1]) + '</div></details>';
+      }).join('') + '</div></section>';
+  }
+  function oneOnOneBand() {
+    return '<div class="band"><div><b>1:1 촬영 콘텐츠도 모집 중이에요</b>' +
+      '<p>서울대입구 스튜디오에서 인터뷰처럼 편하게 촬영해요. 참가비는 없어요.</p></div>' +
+      '<button class="btn ghost sm" data-act="intro-apply" data-id="__11__">촬영 콘텐츠 신청</button></div>';
+  }
+  function ctaDock() {
+    return '<div class="cta-dock"><div class="inner">' +
+      '<div class="cap">서울대입구 인근 · 남자 4명 여자 4명 · 참가비 30,000원</div>' +
+      '<button data-act="go-apply">지금 누멜티 신청하기</button></div></div>';
+  }
+
+  /* ============================================================
+     신청
+     ============================================================ */
+  function applyView() {
+    var html = '<div class="wrap">' +
+      '<div class="page-head"><div class="kicker">누멜티 소개팅</div>' +
+      '<h1>신청서 작성</h1>' +
+      '<p>작성한 내용은 매칭과 현장 진행에만 사용돼요.</p></div>';
+    if (view.submitted) html += doneCard(view.submitted);
+    else {
+      html += '<div class="entry-methods">' +
+        '<button class="' + (view.tab === '44' ? 'on' : '') + '" data-act="tab" data-tab="44">4:4 일반 소개팅</button>' +
+        '<button class="' + (view.tab === '11' ? 'on' : '') + '" data-act="tab" data-tab="11">1:1 촬영 콘텐츠<br><span style="font-size:11px;font-weight:500;opacity:0.9">(무료)</span></button>' +
+        '</div>';
+      html += applyForm(view.tab);
+    }
+    html += foot() + '</div>';
+    return html;
+  }
+  function roundOptions(type, selected) {
+    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type === type; });
+    if (!rounds.length) return '<option value="">모집 중인 회차가 없어요</option>';
+    return rounds.map(function (r) {
+      var label = Core.util.dateLabel(r.date) + ' ' + r.time + ' · ' +
+        (r.type === '11' ? '촬영' : '4:4') + ' · ' + (Core.STATUS_LABEL[r.status] || r.status);
+      var sel = (selected === r.id || (!selected && rounds[0].id === r.id)) ? ' selected' : '';
+      return '<option value="' + esc(r.id) + '"' + sel + '>' + esc(label) + '</option>';
+    }).join('');
+  }
+  function applyForm(type) {
+    var is11 = type === '11';
+    var f = view.form;
+    var disabled = view.submitting ? ' disabled' : '';
+    var html = '<form class="card" onsubmit="return false">' +
+      '<div class="card-title">' + (is11 ? '🎬 1:1 촬영 콘텐츠 신청' : '💌 4:4 소개팅 신청') + '</div>' +
+      '<p class="card-sub">' + (is11
+        ? '서울대입구 스튜디오에서 40~60분, 인터뷰 형식으로 촬영해요. 편집본은 누멜티 채널에 올라갑니다.'
+        : '아래 내용은 매칭과 현장 진행에만 사용돼요. 자기소개는 상대에게 번호와 함께 소개됩니다.') + '</p>' +
+      (view.formError ? '<div class="form-error mt16">' + esc(view.formError) + '</div>' : '') +
+      '<div class="form-grid mt16">' +
+      field('이름', '<input type="text" data-field="name" value="' + esc(f.name || '') + '" placeholder="" autocomplete="name">', true) +
+      '<div class="field half-m"><span class="lbl">성별 <b>*</b></span><div class="seg-2">' +
+      '<button type="button" class="' + (f.gender === 'M' ? 'on' : '') + '" data-act="gender" data-val="M">남자</button>' +
+      '<button type="button" class="' + (f.gender === 'F' ? 'on' : '') + '" data-act="gender" data-val="F">여자</button>' +
+      '</div></div>' +
+      field('나이', '<input type="number" data-field="age" value="' + esc(f.age || '') + '" placeholder="" min="19" max="60" inputmode="numeric">', true) +
+      field('휴대폰 번호', '<input type="tel" data-field="phone" value="' + esc(f.phone || '') + '" placeholder="" autocomplete="tel">', true) +
+      field('거주 지역', '<input type="text" data-field="region" value="' + esc(f.region || '') + '" placeholder="">') +
+      field('직업 / 하는 일', '<input type="text" data-field="job" value="' + esc(f.job || '') + '" placeholder="">') +
+      '<label class="field"><span class="lbl">MBTI <span class="tiny muted" style="font-weight:600">선택</span></span><select data-field="mbti">' +
+      '<option value=""' + (f.mbti ? '' : ' selected') + '>선택 안 함</option>' +
+      Core.MBTI_TYPES.map(function (t) {
+        return '<option' + (f.mbti === t ? ' selected' : '') + '>' + t + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="field full"><span class="lbl">신청 회차 <b>*</b></span><select data-field="roundId">' +
+      roundOptions(type, f.roundId) + '</select></label>' +
+      field('자기소개 한 줄', '<input type="text" data-field="intro" value="' + esc(f.intro || '') + '" placeholder="">', true, true) +
+      field('취미 / 관심사', '<input type="text" data-field="hobbies" value="' + esc(f.hobbies || '') + '" placeholder="">', false, true) +
+      field('이상형 한 줄', '<input type="text" data-field="ideal" value="' + esc(f.ideal || '') + '" placeholder="">', false, true) +
+      field('못 먹는 음식 · 알레르기', '<input type="text" data-field="allergies" value="' + esc(f.allergies || '') + '" placeholder="">', false) +
+      field('피하고 싶은 지인 · 회사 · 학교 (선택)', '<input type="text" data-field="avoidNote" value="' + esc(f.avoidNote || '') + '" placeholder="">', false, true) +
+      '<label class="field"><span class="lbl">어디서 보고 신청했어요?</span><select data-field="channel">' +
+      ['인스타', '스레드', '지인 추천', '유튜브', '기타'].map(function (c) {
+        return '<option' + (f.channel === c ? ' selected' : '') + '>' + c + '</option>';
+      }).join('') + '</select></label>' +
+      '</div>' +
+      '<div class="divider"></div>' +
+      '<div style="display:grid;gap:11px">' +
+      (is11 ? '<label class="check"><input type="checkbox" data-field="media" ' + (f.media ? 'checked' : '') + '>' +
+        '<span><b>초상권 · 2차 편집 · 누멜티 제품 노출에 동의합니다</b><br>촬영본은 릴스·유튜브 등에 2차 편집되어 올라갈 수 있어요.</span></label>' : '') +
+      '<label class="check"><input type="checkbox" data-field="refund" ' + (f.refund ? 'checked' : '') + '>' +
+      '<span><b>참가비 및 환불 규정에 동의합니다</b><br>3일 전까지 100% 환불 · 2일 전부터 환불 불가 · 당일 취소·노쇼 환불 불가 · 성비 미달 시 전액 환불</span></label>' +
+      '<label class="check"><input type="checkbox" data-field="privacy" ' + (f.privacy ? 'checked' : '') + '>' +
+      '<span><b>개인정보 수집·이용에 동의합니다</b><br>이름, 성별, 나이, 휴대폰 번호, 지역, 직업 / 행사 진행·참가자 확인·매칭 중개 / 종료 후 30일 이내 파기. <b>매칭 실패 시 나를 선택한 상대의 번호를 2차 확인 후 공개할 수 있습니다.</b></span></label>' +
+      '</div>' +
+      '<button type="button" class="btn primary block mt24" data-act="apply-submit"' + disabled + '>' +
+      (view.submitting ? '접수 중…' : (is11 ? '촬영 콘텐츠 신청하기' : '4:4 소개팅 신청하기')) + '</button>' +
+      '<p class="tiny muted center mt12">' + (is11 ? '촬영 일정은 확정 후 개별 안내드려요.' : '신청 후 참가비 ' + money(30000) + '을 입금하면 확정됩니다.') + '</p>' +
+      '</form>';
+    return html;
+  }
+  function field(label, input, required, full) {
+    return '<label class="field' + (full ? ' full' : '') + '"><span class="lbl">' + label +
+      (required ? ' <b>*</b>' : '') + '</span>' + input + '</label>';
+  }
+  function bankBox(fee, name, is11) {
+    if (is11) {
+      return '<div class="bank mt16"><div class="tiny" style="font-weight:800;color:var(--brown)">촬영 콘텐츠는 참가비가 없어요</div>' +
+        '<p class="small mt8">일정 확정 후 개별 연락드립니다.</p></div>';
+    }
+    return '<div class="bank mt16"><div class="tiny" style="font-weight:800;color:var(--brown)">참가비 ' + money(fee) + ' 입금 안내</div>' +
+      '<div class="amt mt8">' + money(fee) + '</div>' +
+      '<div class="acct">국민은행 250537-04-008302 · 예금주 길홍우(뜨물)</div>' +
+      '<p class="tiny muted mt8">입금자명은 신청자 이름과 똑같이 적어 주세요(' + esc(name || '') + ').<br>' +
+      '참가비 전액 입금 확인 후 참가가 최종 확정됩니다. (현장 추가 결제 없음)</p></div>';
+  }
+  function refundRules() {
+    return '<div class="form-note mt16"><b>환불 규정</b>' +
+      '<ul class="rules mt8">' +
+      '<li>행사 3일 전까지: 참가비 100% 환불</li>' +
+      '<li>2일 전부터: 환불 불가 (대관료·인원 확정)</li>' +
+      '<li>당일 취소·노쇼: 환불 불가</li>' +
+      '<li>성비가 맞지 않아 진행이 어려우면 전액 환불</li>' +
+      '</ul></div>';
+  }
+  function doneCard(sub) {
+    var app = sub.app, round = sub.round;
+    var is11 = app.type === '11';
+    return '<div class="card">' +
+      '<div class="done-hero"><div class="stamp">✓</div>' +
+      '<h2>신청이 접수됐어요</h2>' +
+      '<p class="muted small mt8">' + esc(app.name) + '님, ' + (round ? esc(round.title) : '') + '</p></div>' +
+      '<div class="divider"></div>' +
+      '<div class="kv"><span>회차</span><b>' + (round ? esc(Core.util.dateLabel(round.date) + ' ' + round.time) : '-') + '</b></div>' +
+      '<div class="kv"><span>장소</span><b>' + (round ? esc(round.place) : '-') + '</b></div>' +
+      '<div class="kv"><span>연락처</span><b>' + esc(app.phone) + '</b></div>' +
+      '<div class="kv"><span>상태</span><b>입금 확인 대기</b></div>' +
+      (is11 ? '<div class="kv"><span>촬영 동의</span><b>' + (app.consentMedia ? '완료' : '미완료') + '</b></div>' : '') +
+      bankBox(round ? round.fee : (is11 ? 0 : 30000), app.name, is11) +
+      refundRules() +
+      '<div class="form-note mt16"><b>투표·매칭 입장</b><br>현장에 붙은 QR(또는 공통 링크)로 들어가 <b>이름 + 휴대폰 뒷 4자리</b>를 입력하면 입장돼요. 본 행사 입장은 시작 30분 전부터 열려요.</div>' +
+      '<div class="row mt24" style="justify-content:center">' +
+      '<button class="btn ghost sm" data-act="mode" data-mode="vote">투표·매칭 입장 화면으로</button>' +
+      '<button class="btn quiet" data-act="apply-again">추가 신청</button></div>' +
+      '</div>';
+  }
+
+  /* ============================================================
+     운영자
+     ============================================================ */
+  function adminView() {
+    if (!API.isSignedIn()) return loginView();
+    if (view.adminError && !view.adminRounds.length) {
+      return '<div class="wrap wide">' + errorCard(view.adminError) + '</div>';
+    }
+    if (view.adminBusy && !view.adminRounds.length) {
+      return '<div class="wrap wide">' + loadingCard('운영자 데이터를 불러오는 중…') + '</div>';
+    }
+    if (!view.adminRounds.length) {
+      return '<div class="wrap wide"><div class="card center">아직 만들어진 회차가 없습니다. 첫 회차를 만들어 주세요.' +
+        '<div class="mt16"><button class="btn" data-act="admin-newround">새 회차 만들기</button></div></div>' +
+        (view.adminNewRound ? '<div class="mt16">' + newRoundCard() + '</div>' : '') + '</div>';
+    }
+    var round = adminRoundOf(view.adminRoundId) || view.adminRounds[0];
+    view.adminRoundId = round.id;
+    return '<div class="wrap wide">' +
+      '<div class="admin-head"><div><h1>운영자 모드</h1>' +
+      '<div class="sub">' + esc(round.title) + ' · ' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + ' · ' + esc(round.place) + '</div></div>' +
+      '<div class="row"><button class="btn ghost sm" data-act="admin-newround">＋ 새 회차</button>' +
+      '<button class="btn ghost sm" data-act="admin-csv" data-id="' + esc(round.id) + '">신청자 CSV 복사</button>' +
+      '<button class="btn quiet sm" data-act="admin-logout">로그아웃</button></div></div>' +
+      (view.adminError ? '<div class="form-error">' + esc(view.adminError) + '</div>' : '') +
+      roundChips(view.adminRounds, round.id) +
+      lockBar(round) +
+      adminTabs(round) +
+      (view.adminTab === 'rounds' ? adminRounds(round) : '') +
+      (view.adminTab === 'apps' ? adminApps(round) : '') +
+      (view.adminTab === 'place' ? adminPlace(round) : '') +
+      (view.adminTab === 'match' ? adminMatch(round) : '') +
+      '</div>';
+  }
+
+  function loginView() {
+    return '<div class="wrap"><div class="card login-card">' +
+      '<div class="lock">🔐</div>' +
+      '<h1>운영자 로그인</h1>' +
+      '<p class="muted small">신청자 개인정보·번호 배정·QR 발급은 운영자 계정으로 로그인해야 볼 수 있어요.</p>' +
+      (view.adminError ? '<div class="form-error mt16">' + esc(view.adminError) + '</div>' : '') +
+      '<label class="field mt16"><span class="lbl">이메일</span>' +
+      '<input type="email" data-field="adminEmail" value="' + esc(view.adminEmail) + '" placeholder="name@example.com" autocomplete="username"></label>' +
+      '<label class="field mt12"><span class="lbl">비밀번호</span>' +
+      '<input type="password" data-field="adminPw" value="' + esc(view.adminPw) + '" placeholder="비밀번호" autocomplete="current-password" data-enter="admin-login"></label>' +
+      '<button class="btn primary block mt16" data-act="admin-login"' + (view.adminBusy ? ' disabled' : '') + '>' +
+      (view.adminBusy ? '로그인 중…' : '로그인') + '</button>' +
+      '<div class="hint">운영자 계정은 Supabase 대시보드 → Authentication → Users 에서 만들고 바꿀 수 있어요.<br>' +
+      '비밀번호를 잊었다면 아래 버튼으로 재설정 메일을 받아 주세요.</div>' +
+      '<button class="btn ghost sm block mt12" data-act="admin-recover">비밀번호 재설정 메일 받기</button>' +
+      '<button class="btn quiet sm mt16" data-act="mode" data-mode="intro">← 소개로 돌아가기</button>' +
+      '</div></div>';
+  }
+  function roundChips(rounds, activeId) {
+    return '<div class="round-chips">' + rounds.map(function (r) {
+      return '<button class="round-chip ' + (r.id === activeId ? 'on' : '') + '" data-act="admin-round" data-id="' + esc(r.id) + '">' +
+        '<span class="dot ' + esc(r.status) + '"></span>' + esc(r.title) + '</button>';
+    }).join('') + '</div>';
+  }
+  function lockBar(round) {
+    var stats = Core.statsFor(view.adminApps, view.adminVotes, round.id);
+    var isClosed = round.status === 'closed';
+    var lock = isClosed ? 'closed' : (round.entryLock === 'locked' ? 'locked' : 'open');
+    return '<div class="card tight">' +
+      '<div class="lockbar">' +
+      '<div><div class="tiny muted" style="font-weight:800;letter-spacing:.06em">입장 제어 · ' + esc(lockLabel(round)) + '</div>' +
+      '<div class="seg mt8">' +
+      '<button class="' + (lock === 'open' ? 'on' : '') + '" data-act="admin-lock" data-lock="open">입장 허용</button>' +
+      '<button class="' + (lock === 'locked' ? 'on' : '') + '" data-act="admin-lock" data-lock="locked">일시 잠금</button>' +
+      '<button class="' + (lock === 'closed' ? 'on danger' : '') + '" data-act="admin-lock" data-lock="closed">회차 종료</button>' +
+      '</div></div>' +
+      '<label class="switch"><input type="checkbox" data-act="admin-strict" ' + (round.strictRoster !== false ? 'checked' : '') + '>' +
+      '확정 명단 외 차단</label>' +
+      '</div>' +
+      '<div class="tiny muted mt12">' +
+      (isClosed
+        ? '⛔ 이 회차의 공통 입장 QR이 만료됐어요. 접속하면 "종료된 회차입니다"로 차단됩니다.'
+        : (round.entryLock === 'locked'
+          ? '🔒 지금은 모든 입장이 잠겨 있어요. 참가자는 "잠시 입장이 멈춰 있어요" 화면을 봅니다.'
+          : '✅ 확정 명단(남1~4 · 여1~4)에 배정된 참가자만 공통 입장 QR로 들어올 수 있어요. 공통 QR 1개.')) +
+      (round.strictRoster === false ? ' <b>명단 제한이 꺼져 있어 이 회차 신청자면 번호가 없어도 입장됩니다.</b>' : '') +
+      '</div></div>';
+  }
+  function adminTabs(round) {
+    var tabs = [['rounds', '회차'], ['apps', '신청자 ' + view.adminApps.length], ['place', '배치 · 입장 QR'], ['match', '매칭 현황']];
+    return '<div class="admin-tabs">' + tabs.map(function (t) {
+      return '<button class="' + (view.adminTab === t[0] ? 'on' : '') + '" data-act="admin-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function phaseSegment(round) {
+    var phases = [['open', '모집중'], ['voting', '진행중 (투표 열림)'], ['revealed', '결과공개']];
+    var closed = round.status === 'closed';
+    return '<div class="seg" style="display:flex">' +
+      phases.map(function (p) {
+        return '<button class="' + (!closed && round.status === p[0] ? 'on' : '') + '" data-act="admin-status" data-status="' + p[0] + '">' + p[1] + '</button>';
+      }).join('') +
+      (closed ? '<span class="pill closed" style="margin:3px 6px">회차종료</span>' : '') +
+      '</div>';
+  }
+  function adminRounds(round) {
+    var st = Core.statsFor(view.adminApps, view.adminVotes, round.id);
+    var is11 = round.type === '11';
+    return '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">회차 상태</div>' + statusPill(round) + '</div>' +
+      '<p class="card-sub">' + (is11 ? '1:1 촬영 콘텐츠' : '4:4 소개팅') + ' · ' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) +
+      '~' + esc(round.endTime) + '</p>' +
+      '<div class="mt16">' + phaseSegment(round) + '</div>' +
+      '<p class="tiny muted mt8">' + (round.status === 'voting'
+        ? '지금 참가자 화면에서 마무리 선택을 제출할 수 있어요.'
+        : round.status === 'revealed'
+          ? '참가자 결과 화면이 열렸어요. 매칭 현황 탭에서 결과를 확인하세요.'
+          : round.status === 'closed'
+            ? '종료된 회차입니다. 입장 링크·QR이 모두 만료됐어요.'
+            : '아직 투표가 열리지 않았어요. 현장에서 "진행중"으로 바꿔 주세요.') + '</p>' +
+      '<div class="stats">' +
+      '<div class="stat"><div class="n">' + st.apps + '</div><div class="l">신청</div></div>' +
+      '<div class="stat"><div class="n">' + st.confirmed + '</div><div class="l">확정</div></div>' +
+      '<div class="stat"><div class="n">' + st.paid + '</div><div class="l">입금</div></div>' +
+      '<div class="stat"><div class="n">' + st.votes + '/' + (st.assigned || 8) + '</div><div class="l">투표 제출</div></div>' +
+      '</div>' +
+      '<div class="divider"></div>' +
+      '<div class="kv"><span>날짜</span><b>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</b></div>' +
+      '<div class="kv"><span>장소</span><b>' + esc(round.place) + '</b></div>' +
+      '<div class="kv"><span>참가비</span><b>' + money(round.fee) + ' (전액 선입금)</b></div>' +
+      '<div class="kv"><span>공통 입장 코드</span><b>' + esc(round.joinCode) + '</b></div>' +
+      (round.note ? '<div class="kv"><span>메모</span><b>' + esc(round.note) + '</b></div>' : '') +
+      '<div class="row mt16"><button class="btn danger sm" data-act="admin-delround" data-id="' + esc(round.id) + '">회차 삭제</button></div>' +
+      '</div>' +
+      (view.adminNewRound ? newRoundCard() : '');
+  }
+  function newRoundCard() {
+    var f = view.roundForm || {};
+    return '<div class="card mt16">' +
+      '<div class="card-title">새 회차 만들기</div>' +
+      (view.roundError ? '<div class="form-error mt12">' + esc(view.roundError) + '</div>' : '') +
+      '<div class="form-grid mt12">' +
+      field('회차 이름', '<input type="text" data-field="title" value="' + esc(f.title || '') + '" placeholder="1월 10일 서울대입구 4:4">', true, true) +
+      '<label class="field"><span class="lbl">종류</span><select data-field="type">' +
+      '<option value="44"' + (f.type !== '11' ? ' selected' : '') + '>4:4 소개팅</option>' +
+      '<option value="11"' + (f.type === '11' ? ' selected' : '') + '>1:1 촬영 콘텐츠</option></select></label>' +
+      field('날짜', '<input type="date" data-field="date" value="' + esc(f.date || '') + '">', true) +
+      field('시작 시간', '<input type="time" data-field="time" value="' + esc(f.time || '19:00') + '">') +
+      field('종료 시간', '<input type="time" data-field="endTime" value="' + esc(f.endTime || '21:00') + '">') +
+      field('장소', '<input type="text" data-field="place" value="' + esc(f.place || '') + '" placeholder="서울대입구역 4번 출구 도보 1분">', false, true) +
+      field('참가비', '<input type="number" data-field="fee" value="' + esc(f.fee || 30000) + '">') +
+      '</div>' +
+      '<div class="row mt16"><button class="btn primary" data-act="admin-createround">회차 만들기</button>' +
+      '<button class="btn quiet" data-act="admin-newround">닫기</button></div>' +
+      '</div>';
+  }
+  function adminApps(round) {
+    var apps = view.adminApps;
+    if (!apps.length) return '<div class="card mt16 center muted">아직 신청자가 없어요.</div>';
+    var conflicts = Core.avoidConflictsFor(apps, round.id);
+    var conflictIds = {};
+    conflicts.forEach(function (c) { conflictIds[c.requester.id] = true; conflictIds[c.target.id] = true; });
+    var html = '<div class="card mt16"><div class="row between"><div class="card-title">신청자 ' + apps.length + '명</div></div>' +
+      (conflicts.length ? '<div class="form-error mt12">⚠️ <b>지인 회피 충돌 ' + conflicts.length + '건</b>: ' +
+        conflicts.map(function (c) {
+          return esc(c.requester.name) + ' ↔ ' + esc(c.target.name) + ' (' + esc(c.reason) + ')';
+        }).join(', ') + ' — 다른 회차로 이동을 권장해요.</div>' : '') +
+      '<div class="table-wrap mt12"><table class="tbl"><thead><tr>' +
+      '<th>입금</th><th>참가자</th><th>연락처</th><th>직업 · 지역</th><th>소개 / 알레르기</th><th>번호</th><th></th>' +
+      '</tr></thead><tbody>';
+    apps.forEach(function (a) {
+      var numOptions = '<option value="">미배정</option>';
+      for (var n = 1; n <= 4; n++) {
+        numOptions += '<option value="' + n + '"' + (Number(a.number) === n ? ' selected' : '') + '>' + Core.util.numLabel(a.gender, n) + '</option>';
+      }
+      var avoidLabel = a.avoidNote ? '지인회피: ' + esc(a.avoidNote) + ' · ' : (a.avoidFriends ? '지인회피 · ' : '');
+      html += '<tr>' +
+        '<td><label class="check pay-check" title="입금 확인"><input type="checkbox" data-act="admin-paid" data-id="' + esc(a.id) + '" ' + (a.paid ? 'checked' : '') + '></label></td>' +
+        '<td class="name">' + esc(a.name) + (conflictIds[a.id] ? ' <span class="badge warn" style="font-size:10px;padding:2px 6px">⚠️ 회피충돌</span>' : '') +
+        '<span class="sub">' + Core.util.genderLabel(a.gender) + ' · ' + a.age + '세' +
+        (a.mbti ? ' · ' + esc(a.mbti) : '') + ' · ' + esc(a.channel) + '</span></td>' +
+        '<td>' + esc(a.phone) + '<span class="sub">뒷4 ' + esc(Core.util.last4(a.phone)) + '</span></td>' +
+        '<td>' + esc(a.job || '-') + '<span class="sub">' + esc(a.region || '-') + '</span></td>' +
+        '<td>' + esc(a.intro || '-') + '<span class="sub">' + avoidLabel + '알레르기: ' + esc(a.allergies) + '</span></td>' +
+        '<td><select data-act="admin-assign" data-id="' + esc(a.id) + '">' + numOptions + '</select>' +
+        (a.confirmed ? '<span class="sub" style="color:var(--ok)">확정</span>' : '') + '</td>' +
+        '<td><button class="btn quiet sm" data-act="admin-delapp" data-id="' + esc(a.id) + '" title="삭제">×</button></td>' +
+        '</tr>';
+    });
+    return html + '</tbody></table></div></div>';
+  }
+  function adminPlace(round) {
+    var is11 = round.type === '11';
+    var html = '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">공통 입장 — 현장 QR 1개로 모두 입장</div>' + statusPill(round) + '</div>' +
+      '<p class="card-sub">이 QR 하나만 테이블에 붙여두면 참가자가 <b>이름 + 휴대폰 뒷 4자리</b>로 바로 들어옵니다.</p>' +
+      '<div class="row mt16" style="align-items:center;gap:14px">' +
+      '<div class="qr-mini">' + (round.status === 'closed' ? expiredQr() : QR.svg(joinLink(round.joinCode), { px: 104, quiet: 1 })) + '</div>' +
+      '<div class="grow">' +
+      '<div class="tiny muted">공통 입장 코드</div>' +
+      '<div style="font-size:24px;font-weight:800;letter-spacing:.16em">' + esc(round.joinCode) + '</div>' +
+      '<div class="mini-link mt8">' + esc(joinLink(round.joinCode)) + '</div>' +
+      '</div></div>' +
+      '<div class="row mt16">' +
+      '<button class="btn primary sm" data-act="admin-copy" data-kind="common" data-id="' + esc(round.id) + '">공통 링크 복사</button>' +
+      '<button class="btn ghost sm" data-act="admin-qr" data-kind="common" data-id="' + esc(round.id) + '">QR 크게보기</button>' +
+      '<button class="btn ghost sm" data-act="admin-print" data-id="' + esc(round.id) + '">QR 인쇄</button>' +
+      '<button class="btn ghost sm" data-act="admin-reissue" data-id="' + esc(round.id) + '">코드 재발급</button>' +
+      '</div>' +
+      '<p class="tiny muted mt12">확정 명단에 없는 번호는 거부됩니다. 회차를 종료하면 이 QR도 함께 만료돼요.</p>' +
+      '</div>';
+
+    if (is11) {
+      var list = view.adminApps;
+      html += '<div class="card mt16"><div class="card-title">1:1 촬영 참가자</div>' +
+        '<p class="card-sub">확정하면 공통 입장으로 들어올 수 있어요. (번호 대신 확정 여부로 명단을 확인합니다)</p>' +
+        (list.length ? '<div class="slot-grid mt16">' + list.map(function (a) {
+          return '<div class="slot ' + (a.confirmed ? 'filled' : '') + '">' +
+            '<div class="no">' + Core.util.genderLabel(a.gender) + ' · ' + a.age + '세</div>' +
+            '<div class="nm">' + esc(a.name) + '</div>' +
+            '<div class="jb">' + esc(a.job || '') + (a.mbti ? ' · ' + esc(a.mbti) : '') + '</div>' +
+            '<div class="acts">' +
+            '<button class="btn ghost sm" data-act="admin-confirm" data-id="' + esc(a.id) + '">' + (a.confirmed ? '확정 취소' : '확정') + '</button>' +
+            '</div></div>';
+        }).join('') + '</div>' : '<p class="muted small mt12">신청자가 없어요.</p>') +
+        '</div>';
+      return html;
+    }
+
+    html += '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">좌석 배치 (남1~4 · 여1~4)</div>' +
+      '<span class="tiny muted">번호를 배정하면 확정 + 입장 명단에 들어가요</span></div>' +
+      '<div class="row mt12">' +
+      '<button class="btn ghost sm" data-act="admin-auto" data-id="' + esc(round.id) + '">자동 배치</button>' +
+      '</div>';
+    ['M', 'F'].forEach(function (g) {
+      html += '<div class="section-title">' + Core.util.genderLabel(g) + '</div><div class="slot-grid">';
+      for (var n = 1; n <= 4; n++) {
+        var a = Core.slotApp(view.adminApps, round.id, g, n);
+        if (a) {
+          html += '<div class="slot filled">' +
+            '<div class="no">' + Core.util.numLabel(g, n) + '</div>' +
+            '<div class="nm">' + esc(a.name) + '</div>' +
+            '<div class="jb">' + esc(a.job || '') + (a.mbti ? ' · ' + esc(a.mbti) : '') + '</div>' +
+            '<div class="acts">' +
+            '<button class="btn quiet sm" data-act="admin-unassign" data-id="' + esc(a.id) + '">해제</button>' +
+            '</div></div>';
+        } else {
+          html += '<div class="slot"><div class="no">' + Core.util.numLabel(g, n) + '</div>' +
+            '<div class="empty">비어 있음</div>' + assignSelect(round, g, n) + '</div>';
+        }
+      }
+      html += '</div>';
+    });
+    return html + '</div>';
+  }
+  function assignSelect(round, gender, num) {
+    var candidates = view.adminApps.filter(function (a) { return a.gender === gender && a.number == null; });
+    if (!candidates.length) return '<div class="tiny muted" style="margin-top:auto">배정할 신청자가 없어요</div>';
+    return '<select data-act="admin-assign-slot" data-gender="' + gender + '" data-num="' + num + '" style="margin-top:auto">' +
+      '<option value="">＋ 신청자 선택</option>' +
+      candidates.map(function (a) {
+        return '<option value="' + esc(a.id) + '">' + esc(a.name) + (a.paid ? '' : ' (입금 전)') + '</option>';
+      }).join('') + '</select>';
+  }
+  function expiredQr() {
+    return '<div style="width:104px;height:104px;display:grid;place-items:center;background:#F1EAE0;border-radius:10px;color:var(--muted);font-size:11px;font-weight:800;text-align:center">만료됨</div>';
+  }
+  function adminMatch(round) {
+    var apps = Core.assignedFor(view.adminApps, round.id);
+    if (!apps.length) return '<div class="card mt16 center muted">배치된 참가자가 없어요. 배치 · 입장 QR 탭에서 번호를 배정해 주세요.</div>';
+    var mutual = 0, almost = 0, none = 0, novote = 0;
+    var rows = apps.map(function (a) {
+      var r = Core.matchResult(a, view.adminApps, view.adminVotes);
+      if (r.kind === 'success') mutual++;
+      else if (r.kind === 'almost') almost++;
+      else if (r.kind === 'none') none++;
+      else novote++;
+      var choice = r.myChoice ? Core.util.numLabel(Core.util.partnerGender(a.gender), r.myChoice) : '<span class="muted">미제출</span>';
+      var chosen = r.chosen.length
+        ? r.chosen.map(function (c) { return Core.util.numLabel(c.gender, c.number) + ' <span class="sub" style="display:inline">' + esc(c.name) + '</span>'; }).join(', ')
+        : '<span class="muted">-</span>';
+      var badge = r.kind === 'success' ? '<span class="badge ok">쌍방 매칭 ❤️</span>'
+        : r.kind === 'almost' ? '<span class="badge warn">한쪽만 선택</span>'
+          : r.kind === 'novote' ? '<span class="badge dim">미제출</span>'
+            : '<span class="badge dim">선택 없음</span>';
+      var cls = r.kind === 'success' ? 'mutual' : r.kind === 'almost' ? 'almost' : r.kind === 'none' ? 'none' : '';
+      return '<tr class="' + cls + '"><td class="name">' + Core.util.numLabel(a.gender, a.number) +
+        '<span class="sub">' + esc(a.name) + '</span></td><td>' + choice + '</td><td>' + chosen + '</td><td>' + badge + '</td></tr>';
+    }).join('');
+
+    var interests = view.adminInterests;
+    var waiting = interests.filter(function (i) { return i.status === 'requested'; }).length;
+    var linked = interests.filter(function (i) { return i.status === 'accepted'; }).length;
+    var declined = interests.filter(function (i) { return i.status === 'declined'; }).length;
+
+    var interestRows = interests.map(function (i) {
+      var from = appOf(i.fromId), to = appOf(i.toId);
+      var who = function (a) {
+        if (!a) return '-';
+        var label = a.number != null ? Core.util.numLabel(a.gender, a.number) : a.name;
+        return '<span class="name" style="font-weight:800">' + esc(label) + '</span><span class="sub">' + esc(a.name) + '</span>';
+      };
+      var st = i.status === 'accepted'
+        ? '<span class="badge ok">수락 완료 · 연락처 공개</span>'
+        : i.status === 'declined'
+          ? '<span class="badge dim">거절</span>'
+          : '<span class="badge warn">요청 대기</span>';
+      return '<tr><td>' + who(from) + '</td><td>' + who(to) + '</td><td>' + st + '</td>' +
+        '<td class="tiny muted">' + esc(String(i.createdAt || '').replace('T', ' ').slice(5, 16)) + '</td></tr>';
+    }).join('');
+
+    return '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">매칭 집계</div>' + statusPill(round) + '</div>' +
+      '<div class="match-summary">' +
+      '<span class="pill revealed">쌍방 매칭 ' + mutual + '쌍</span>' +
+      '<span class="pill voting">한쪽만 ' + almost + '명</span>' +
+      '<span class="pill">선택 없음 ' + none + '명</span>' +
+      '<span class="pill">미제출 ' + novote + '명</span>' +
+      '</div>' +
+      '<div class="table-wrap"><table class="tbl match-table"><thead><tr>' +
+      '<th>참가자</th><th>선택한 상대</th><th>나를 선택한 사람</th><th>결과</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="tiny muted mt12">※ 투표는 회차 상태가 "진행중"일 때만 받을 수 있어요. 결과는 참가자 화면과 같은 규칙으로 계산됩니다.</p>' +
+      '</div>' +
+      '<div class="card mt16"><div class="card-title">2차 연결 (대화 요청) ' + (interests.length ? '(' + interests.length + ')' : '') + '</div>' +
+      '<div class="match-summary">' +
+      '<span class="pill voting">요청 대기 ' + waiting + '</span>' +
+      '<span class="pill revealed">수락 완료 ' + linked + '</span>' +
+      '<span class="pill">거절 ' + declined + '</span>' +
+      '</div>' +
+      (interests.length
+        ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>요청한 사람</th><th>받은 사람</th><th>상태</th><th>요청 시각</th></tr></thead><tbody>' +
+        interestRows + '</tbody></table></div>'
+        : '<p class="muted small mt8">아직 없어요. 한쪽만 선택한 참가자가 결과 화면에서 [〇〇님과 대화해 보기]를 누르면 여기에 쌓입니다.</p>') +
+      '</div>';
+  }
+
+  /* ============================================================
+     투표 · 매칭 (참가자)
+     ============================================================ */
+  function voteView() {
+    var html = '<div class="wrap">';
+
+    if (view.entryLoading) return html + loadingCard('입장 정보를 확인하고 있어요…') + foot() + '</div>';
+
+    if (view.entry) {
+      var e = view.entry;
+      if (!e.ok) return html + blockCard(e) + foot() + '</div>';
+      if (e.phase === 'preview') return html + previewCard(e) + foot() + '</div>';
+      return html + participantView(e) + '</div>';
+    }
+
+    if (view.joinCode) {
+      var round = null;
+      for (var i = 0; i < view.rounds.length; i++) {
+        if (String(view.rounds[i].joinCode || '').toUpperCase() === view.joinCode) round = view.rounds[i];
+      }
+      if (!round) {
+        if (!view.ready && view.loading) return html + loadingCard() + foot() + '</div>';
+        return html + '<div class="card block-card"><div class="icon">🔗</div><h2>링크를 확인해 주세요</h2>' +
+          '<p class="muted small">공통 입장 코드가 맞지 않아요. 현장에 붙은 QR을 다시 찍거나 진행자에게 문의해 주세요.</p>' +
+          '<button class="btn ghost sm mt16" data-act="entry-landing">직접 입장하기</button></div>' + foot() + '</div>';
+      }
+      return html + commonEntryCard(round) + foot() + '</div>';
+    }
+
+    if (!view.ready) {
+      return html + (view.loadError ? errorCard(view.loadError) : loadingCard('회차를 불러오는 중…')) + foot() + '</div>';
+    }
+    return html + entryLanding() + foot() + '</div>';
+  }
+
+  /* ---------- 신청 확인 내역 (본 행사 입장 전) ---------- */
+  function previewCard(e) {
+    var app = e.app, round = e.round;
+    var is11 = round.type === '11';
+    var paid = !!app.paid;
+    var fee = round.fee == null ? 30000 : Number(round.fee);
+    var html = '<div class="card preview-card">' +
+      '<div class="p-hero"><div class="p-badge">신청 확인 · ' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</div>' +
+      '<h2>신청 확인 내역</h2>' +
+      '<p>' + esc(app.name) + '님, 신청 내역을 확인해 주세요.</p>' +
+      '<div class="row mt12" style="justify-content:center">' + statusPill(round) + '</div></div>' +
+      '<div class="divider"></div>' +
+      '<div class="kv"><span>신청자</span><b>' + esc(app.name) + ' · ' + esc(Core.util.genderLabel(app.gender)) + '</b></div>' +
+      '<div class="kv"><span>신청 회차</span><b>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</b></div>' +
+      '<div class="kv"><span>장소</span><b>' + esc(round.place) + '</b></div>' +
+      (app.number != null ? '<div class="kv"><span>배정 번호</span><b>' + esc(Core.util.numLabel(app.gender, app.number)) + '</b></div>' : '') +
+      '<div class="kv"><span>입금 확인</span><b style="color:' + (paid ? 'var(--ok)' : 'var(--warn)') + '">' +
+      (paid ? '입금 확인 완료 · 참가 확정' : '입금 확인 대기 중') + '</b></div>';
+
+    if (!paid) html += bankBox(fee, app.name, is11);
+    html += refundRules();
+    html += '<div class="form-note mt16"><b>본 행사 입장은 시작 30분 전부터 열립니다.</b>' +
+      (e.opensAt ? '<br>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(e.opensAt) + '부터 이 화면에서 입장할 수 있어요.' : '') +
+      '<br>입장이 열리면 이 화면이 본 행사 화면으로 바뀝니다.</div>';
+    html += '<div class="row mt24" style="justify-content:center">' +
+      '<button class="btn primary sm" data-act="entry-check">입장 가능한지 다시 확인</button>' +
+      '<button class="btn quiet sm" data-act="entry-logout">처음으로</button></div>';
+    return html + '</div>';
+  }
+
+  function blockCard(e) {
+    var map = {
+      invalid: ['🔗', '링크를 확인해 주세요', '주소가 만료됐거나 잘못 입력됐어요. 받은 링크를 다시 열어 주세요.'],
+      closed: ['⏰', '종료된 회차입니다', '이 회차의 입장 QR은 만료됐어요. 다음 회차 안내를 기다려 주세요.'],
+      locked: ['🔒', '잠시 입장이 멈춰 있어요', '지금은 입장이 잠시 멈춰 있어요. 진행자에게 말씀해 주세요.'],
+      roster: ['🙅', '확정 명단에 없어요', '이 회차에 확정된 참가자만 입장할 수 있어요. 이름과 번호를 확인하거나 진행자에게 문의해 주세요.']
+    };
+    var code = e.error || 'invalid';
+    var m = map[code] || map.invalid;
+    var reason = e.reason || '';
+    /* 서버가 돌려준 안내 문구를 그대로 살린다 */
+    if (reason && !/명단에 없어요|찾을 수 없어요/.test(reason)) m = [m[0], reason.indexOf('종료') >= 0 ? '종료된 회차입니다' : (reason.indexOf('잠금') >= 0 ? '잠시 입장이 멈춰 있어요' : m[1]), reason];
+    return '<div class="card block-card"><div class="icon">' + m[0] + '</div><h2>' + esc(m[1]) + '</h2>' +
+      '<p class="muted small">' + esc(m[2]) + '</p>' +
+      '<div class="row mt24" style="justify-content:center"><button class="btn ghost sm" data-act="entry-logout">처음으로</button>' +
+      '<button class="btn quiet sm" data-act="mode" data-mode="apply">신청 페이지</button></div></div>';
+  }
+
+  function entryLanding() {
+    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed'; });
+    var selected = view.entryRoundId || (rounds[0] ? rounds[0].id : '');
+    view.entryRoundId = selected;
+    return '<div class="page-head"><div class="kicker">현장 입장 · 투표 · 결과</div><h1>투표·매칭</h1>' +
+      '<p>현장에 붙은 QR을 찍거나 아래에서 회차를 고르고<br>이름과 휴대폰 번호로 입장해 주세요.</p></div>' +
+      '<div class="card">' + commonForm(selected, rounds) + '</div>' +
+      '<p class="tiny muted center mt16">입장은 공통 QR · 공통 링크 하나로만 진행돼요. 본 행사 입장은 시작 30분 전부터 열립니다.</p>';
+  }
+  function commonForm(selected, rounds) {
+    rounds = rounds || view.rounds.filter(function (r) { return r.status !== 'closed'; });
+    return '<div>' +
+      '<label class="field"><span class="lbl">회차 <b>*</b></span><select data-field="entryRoundId">' +
+      (rounds.length ? rounds.map(function (r) {
+        return '<option value="' + esc(r.id) + '"' + (r.id === selected ? ' selected' : '') + '>' +
+          esc(r.title) + ' · ' + esc(Core.STATUS_LABEL[r.status] || r.status) + '</option>';
+      }).join('') : '<option value="">진행 중인 회차가 없어요</option>') +
+      '</select></label>' +
+      '<div class="form-grid mt12">' +
+      field('이름', '<input type="text" data-field="entryName" value="' + esc(view.entryName) + '" placeholder="신청할 때 적은 이름" autocomplete="name">', true) +
+      field('휴대폰 뒷 4자리', '<input type="tel" data-field="entryPhone" value="' + esc(view.entryPhone) + '" placeholder="0000" inputmode="numeric" maxlength="13" autocomplete="tel">', true) +
+      '</div>' +
+      (view.entryError ? '<div class="form-error mt12">' + esc(view.entryError) + '</div>' : '') +
+      '<button class="btn primary block mt16" data-act="entry-common">입장하기</button>' +
+      '<p class="tiny muted center mt12">전체 번호(010-1234-5678)를 넣어도 돼요. 본 행사 입장은 시작 30분 전부터, 확정 명단(번호 배정)에 있는 분만 가능해요.</p>' +
+      '</div>';
+  }
+  function commonEntryCard(round) {
+    view.entryRoundId = round.id;
+    return '<div class="page-head"><div class="kicker">공통 입장</div><h1>' + esc(round.title) + '</h1>' +
+      '<p>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + ' · ' + esc(round.place) + '</p></div>' +
+      '<div class="card"><div class="row" style="justify-content:center">' + statusPill(round) + '</div>' +
+      commonForm(round.id, [round]) + '</div>';
+  }
+
+  function participantView(e) {
+    var app = e.app, round = e.round;
+    var is11 = round.type === '11';
+    var label = app.number ? Core.util.numLabel(app.gender, app.number) : app.name + '님';
+    var html = '<div class="p-hero">' +
+      '<div class="p-badge">' + (is11 ? '1:1 촬영 콘텐츠' : '4:4 소개팅') + ' · ' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</div>' +
+      '<h2>안녕하세요, ' + esc(label) + '!</h2>' +
+      '<p>' + esc(app.name) + '님 · ' + esc(round.place) + '</p>' +
+      '<div class="row mt12" style="justify-content:center">' + statusPill(round) + '</div>' +
+      (app.number == null ? '<p class="tiny mt12" style="color:var(--warn)">아직 번호가 배정되지 않았어요. 진행자에게 문의해 주세요.</p>' : '') +
+      '</div>';
+
+    html += incomingCard(e);
+    html += '<div class="card mt16"><div class="card-title">오늘의 진행</div>' + timelineHtml(round, app) + '</div>';
+
+    if (!is11) {
+      html += memoCard(app);
+      html += voteCard(e);
+      html += resultCard(e);
+    } else {
+      html += '<div class="card mt16"><div class="card-title">촬영 안내</div>' +
+        '<p class="small mt8">' + esc(round.note || '인터뷰 형식으로 편하게 촬영해요.') + '</p>' +
+        '<ul class="rules mt12"><li>도착 15분 전 여유 있게 와 주세요.</li>' +
+        '<li>촬영본은 릴스·유튜브 2차 편집에 사용될 수 있어요(신청 시 동의).</li>' +
+        '<li>누멜티 제품이 화면에 함께 노출됩니다.</li></ul></div>';
+    }
+
+    html += '<div class="foot-note">문의: 070-8979-4818 (카카오톡 @누멜티)<br>' +
+      '개인정보는 행사 종료 후 30일 이내 파기됩니다.</div>' +
+      '<div class="row mt16" style="justify-content:center"><button class="btn quiet sm" data-act="entry-logout">처음으로</button></div>';
+    return html;
+  }
+
+  /* 나를 선택해 준 사람이 보낸 '대화 요청' — 결과 화면 위에 뜬다. */
+  function incomingCard(e) {
+    if (e.round.type === '11') return '';
+    var list = e.incomingInterests || [];
+    if (!list.length) return '';
+    var out = '';
+    list.forEach(function (it) {
+      var who = it.fromNumber ? Core.util.numLabel(it.fromGender, it.fromNumber) : (it.fromName || '') + '님';
+      if (it.status === 'requested') {
+        out += '<div class="card mt16 req-card">' +
+          '<div class="req-emoji">💌</div>' +
+          '<div class="req-title">' + esc(who) + '님이 대화를 요청했습니다</div>' +
+          '<p class="small muted mt8">' + esc(it.fromName) + (it.fromMbti ? ' · ' + esc(it.fromMbti) : '') +
+          '<br>연락처를 공개할까요? 수락하면 서로 번호가 열려요.</p>' +
+          '<div class="req-actions mt16">' +
+          '<button class="btn primary sm" data-act="entry-accept" data-id="' + esc(it.id) + '">수락하고 연락처 보기</button>' +
+          '<button class="btn ghost sm" data-act="entry-decline" data-id="' + esc(it.id) + '">정중히 거절</button>' +
+          '</div></div>';
+      } else if (it.status === 'accepted') {
+        out += '<div class="card mt16 req-card ok">' +
+          '<div class="req-emoji">✅</div>' +
+          '<div class="req-title">' + esc(who) + '님과 대화가 연결됐어요</div>' +
+          '<div class="contact mt12">' + esc(it.fromPhone || '') + '</div>' +
+          '<div class="row mt12" style="justify-content:center">' +
+          '<button class="btn ghost sm" data-act="entry-copy" data-text="' + esc(it.fromPhone || '') + '">연락처 복사</button></div>' +
+          '<p class="tiny muted mt8">서로 수락해서 연락처가 공개됐어요.</p></div>';
+      } else if (it.status === 'declined') {
+        out += '<div class="card mt16 req-card dim">' +
+          '<div class="req-title">' + esc(who) + '님의 대화 요청을 정중히 거절했어요</div>' +
+          '<p class="tiny muted mt8">연락처는 공개되지 않아요.</p></div>';
+      }
+    });
+    return out;
+  }
+
+  function timelineHtml(round, app) {
+    var items = [];
+    if (round.type === '11') {
+      items = [
+        { t: timeAdd(round.time, -15), d: '스튜디오 도착', s: '의상·소품 확인' },
+        { t: round.time, d: '촬영 시작', s: '인터뷰 20분 + 자유 대화 20분' },
+        { t: timeAdd(round.time, 40), d: '제품 컷 촬영', s: '누멜티 쉐이크와 함께' },
+        { t: timeAdd(round.time, 60), d: '마무리', s: '편집본 공유 일정 안내' }
+      ];
+    } else {
+      var base = app.number || 1;
+      var partner = function (k) { return ((base - 1 + k) % 4) + 1; };
+      items.push({ t: timeAdd(round.time, -10), d: '체크인 · 번호 확인', s: 'QR 입장 후 자리 안내' });
+      for (var k = 0; k < 4; k++) {
+        items.push({
+          t: timeAdd(round.time, k * 25),
+          d: (k + 1) + '라운드',
+          s: app.number ? Core.util.numLabel(Core.util.partnerGender(app.gender), partner(k)) + '와 25분' : '25분 대화'
+        });
+      }
+      items.push({ t: timeAdd(round.time, 100), d: '마무리 선택', s: '마음이 가는 번호 1명에게' });
+      items.push({ t: timeAdd(round.time, 120), d: '결과 공개', s: '쌍방 매칭 확인' });
+    }
+    var nowMin = nowMinutes();
+    return '<ul class="timeline">' + items.map(function (it) {
+      var m = toMinutes(it.t);
+      var isNow = nowMin >= m && nowMin < m + 25 && round.status !== 'closed';
+      return '<li class="' + (isNow ? 'now' : '') + '"><span class="t">' + it.t + '</span>' +
+        '<span class="d">' + it.d + '<small>' + it.s + '</small></span></li>';
+    }).join('') + '</ul>';
+  }
+  function toMinutes(t) { var p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); }
+  function nowMinutes() { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+
+  function memoCard(app) {
+    if (app.number == null) return '';
+    var memos = view.memo || {};
+    var html = '<div class="card mt16"><div class="card-title">상대방 메모장</div>' +
+      '<p class="card-sub">라운드가 끝날 때마다 한 줄씩 적어두면 선택할 때 도움이 돼요.</p>' +
+      '<div class="memo-list">';
+    for (var n = 1; n <= 4; n++) {
+      var val = memos[String(n)] || '';
+      html += '<div class="memo"><div class="h"><span>' + Core.util.numLabel(Core.util.partnerGender(app.gender), n) + '</span>' +
+        '<span class="saved" data-memo-saved="' + n + '">' + (val ? '저장됨' : '') + '</span></div>' +
+        '<textarea data-act="entry-memo" data-num="' + n + '" placeholder="첫인상, 대화 주제, 다시 만나고 싶은지…">' + esc(val) + '</textarea></div>';
+    }
+    return html + '</div></div>';
+  }
+
+  function voteCard(e) {
+    var app = e.app, round = e.round;
+    if (app.number == null) {
+      return '<div class="card mt16"><div class="card-title">마무리 선택</div>' +
+        '<p class="muted small mt8">번호가 배정되면 선택할 수 있어요.</p></div>';
+    }
+    var target = Core.util.partnerGender(app.gender);
+    var html = '<div class="card mt16"><div class="card-title">마무리 선택</div>';
+    if (round.status === 'open') {
+      return html + '<p class="muted small mt8">투표는 현장에서 열려요. 진행자가 "투표 열림"으로 바꾸면 여기서 선택할 수 있어요.</p></div>';
+    }
+    if (round.status === 'revealed' || round.status === 'closed') {
+      return html + '<p class="muted small mt8">' + (e.myVote
+        ? '제출한 선택: <b>' + Core.util.numLabel(target, e.myVote) + '</b>'
+        : '이번 회차에는 선택을 제출하지 않았어요.') + '</p></div>';
+    }
+    html += '<p class="card-sub">' + (e.myVote ? '선택을 제출했어요. 결과 공개 전까지 바꿀 수 있어요.' : '마음이 가는 번호 하나를 골라 주세요. 결과 공개 전엔 바꿀 수 있어요.') + '</p>';
+    html += '<div class="vote-grid">';
+    for (var n = 1; n <= 4; n++) {
+      var memo = String((view.memo || {})[String(n)] || '').trim();
+      var on = (view.votePick === n || (!view.votePick && Number(e.myVote) === n));
+      html += '<button class="vote-opt ' + (on ? 'on' : '') + '" data-act="entry-vote" data-num="' + n + '">' +
+        Core.util.numLabel(target, n) +
+        (memo ? '<small>' + esc(memo.slice(0, 18)) + (memo.length > 18 ? '…' : '') + '</small>' : '<small>메모 없음</small>') +
+        '</button>';
+    }
+    html += '</div>' +
+      '<button class="btn primary block mt16" data-act="entry-vote-submit"' + (view.busy === 'vote' ? ' disabled' : '') + '>' +
+      (view.busy === 'vote' ? '제출 중…' : (e.myVote ? '선택 바꾸기' : '선택 제출하기')) + '</button>' +
+      '<p class="tiny muted center mt8">결과는 회차가 "결과공개"로 바뀌면 열려요.</p></div>';
+    return html;
+  }
+
+  function resultModel(e) {
+    var chosen = e.chosenBy || [];
+    var kind;
+    if (e.partner) kind = 'success';
+    else if (e.myVote == null) kind = 'novote';
+    else if (chosen.length) kind = 'almost';
+    else kind = 'none';
+    return { kind: kind, chosen: chosen, sent: e.sentInterests || [], partner: e.partner || null, myVote: e.myVote };
+  }
+
+  function resultCard(e) {
+    var app = e.app, round = e.round;
+    if (app.number == null) return '';
+    var revealed = round.status === 'revealed';
+    var r = resultModel(e);
+    if (!revealed && r.kind === 'novote') return '';
+    if (!revealed && !view.resultOpen) {
+      return '<div class="card mt16 center"><div class="card-title" style="justify-content:center">결과 확인</div>' +
+        '<p class="muted small mt8">선택을 제출했어요. 결과를 미리 확인해 볼까요?</p>' +
+        '<button class="btn primary mt16" data-act="entry-result">결과 확인</button>' +
+        '<p class="tiny muted mt8">※ 결과 공개 전 미리보기예요.</p></div>';
+    }
+    return resultHtml(e, r);
+  }
+
+  function resultHtml(e, r) {
+    var app = e.app;
+    var html = '<div class="card mt16 result-card ' + (r.kind === 'success' ? 'success' : r.kind === 'almost' ? 'almost' : 'none') + '">';
+
+    if (r.kind === 'success') {
+      var m = r.partner;
+      html += '<div class="result-emoji">🎉</div>' +
+        '<div class="big">축하합니다!<br>' + Core.util.numLabel(m.gender, m.number) + '님과 <em>매칭</em>되었습니다</div>' +
+        '<div class="person-line mt12"><b>' + esc(m.name) + '</b>' +
+        (m.mbti ? '<span>·</span><span>' + esc(m.mbti) + '</span>' : '') + '</div>' +
+        (m.intro ? '<p class="small muted mt8">"' + esc(m.intro) + '"</p>' : '') +
+        '<div class="contact">' + esc(m.phone) + '</div>' +
+        '<p class="tiny muted mt12">서로 선택했으니 연락처가 열렸어요. 오늘 안에 가볍게 인사해 보세요.</p>' +
+        '<div class="row mt16" style="justify-content:center"><button class="btn ghost sm" data-act="entry-copy" data-text="' + esc(m.phone) + '">연락처 복사</button></div>';
+    } else if (r.kind === 'almost') {
+      var pick = r.chosen[0];
+      var names = r.chosen.map(function (c) { return Core.util.numLabel(c.gender, c.number); }).join(', ');
+      var it = null;
+      for (var i = 0; i < r.sent.length; i++) if (r.sent[i].toId === pick.id) it = r.sent[i];
+      html += '<div class="result-emoji">💌</div>' +
+        '<div class="big">아쉽게도 매칭에 실패했습니다.<br>하지만 <em>' + esc(names) + '</em>님이<br>당신을 선택했습니다</div>' +
+        '<div class="person-line mt12"><b>' + esc(pick.name) + '</b>' +
+        (pick.mbti ? '<span>·</span><span>' + esc(pick.mbti) + '</span>' : '') + '</div>' +
+        (pick.intro ? '<p class="small muted mt8">"' + esc(pick.intro) + '"</p>' : '');
+      if (it && it.status === 'accepted') {
+        html += '<div class="contact">' + esc(it.targetPhone || '') + '</div>' +
+          '<p class="tiny muted mt8">수락이 확인돼 서로 연락처가 열렸어요.</p>' +
+          (it.targetPhone ? '<div class="row mt12" style="justify-content:center"><button class="btn ghost sm" data-act="entry-copy" data-text="' + esc(it.targetPhone) + '">연락처 복사</button></div>' : '');
+      } else if (it && it.status === 'requested') {
+        html += '<div class="req-state mt16">💌 대화 요청을 보냈어요<br><b>상대 수락을 기다리는 중</b></div>' +
+          '<p class="tiny muted mt8">' + esc(names) + '님이 수락하면 서로 연락처가 열려요.</p>';
+      } else if (it && it.status === 'declined') {
+        html += '<p class="small mt16">' + esc(names) + '님이 이번엔 대화를 정중히 사양했어요.</p>' +
+          '<p class="tiny muted mt8">연락처는 공개되지 않았어요.</p>';
+      } else {
+        html += '<button class="btn primary mt16" data-act="entry-interest" data-id="' + esc(pick.id) + '">' + esc(names) + '님과 대화해 보기</button>' +
+          '<p class="tiny muted mt8">' + esc(names) + '님이 수락하면 서로 연락처가 열려요.</p>';
+      }
+      html += '<p class="tiny muted mt16">' + esc(pick.name) + '님은 ' + Core.util.numLabel(app.gender, app.number) + '님을 선택했어요.</p>';
+    } else if (r.kind === 'none') {
+      html += '<div class="result-emoji">🌿</div>' +
+        '<div class="big">이번엔 인연이 닿지 않았어요.</div>' +
+        '<p class="small mt12">좋은 대화였어도 선택은 타이밍이니까요. 다음 회차에서 더 잘 맞는 사람을 만날 수 있어요.</p>' +
+        couponBox();
+    } else {
+      html += '<div class="result-emoji">📝</div>' +
+        '<div class="big">선택을 제출하지 않았어요</div>' +
+        (r.chosen.length
+          ? '<p class="small mt12">' + r.chosen.map(function (c) { return Core.util.numLabel(c.gender, c.number); }).join(', ') + '님이 당신을 선택했어요.</p>'
+          : '<p class="small mt12">이번 회차는 선택 없이 마무리됐어요.</p>') +
+        couponBox();
+    }
+    html += '<div class="row mt24" style="justify-content:center"><button class="btn quiet sm" data-act="entry-logout">처음으로</button></div></div>';
+    return html;
+  }
+
+  function couponBox() {
+    return '<div class="coupon"><div class="tiny muted" style="font-weight:800">누멜티 웰컴기프트</div>' +
+      '<div class="code mt8">NUMELTI-WELCOME10</div>' +
+      '<p class="tiny muted mt8">출시되는 그래놀라젤라또 단백질 쉐이크 10% 할인 쿠폰이에요.<br>스마트스토어 오픈 후 사용할 수 있어요.</p></div>';
+  }
+
+  /* ---------- QR 모달 / 인쇄 ---------- */
+  function qrModal() {
+    if (!view.qr) return '';
+    var r = adminRoundOf(view.qr.id);
+    if (!r) return '';
+    var link = joinLink(r.joinCode);
+    return '<div class="modal-back" data-act="admin-qr-close"><div class="modal" data-stop="1">' +
+      '<h3>공통 입장 QR · ' + esc(r.joinCode) + '</h3>' +
+      '<p class="tiny muted">' + esc(r.title) + ' — 이 QR 하나로 모두 입장</p>' +
+      (r.status === 'closed'
+        ? '<div class="qr-big">' + expiredQr() + '</div><p class="tiny" style="color:var(--danger);font-weight:700">종료된 회차라 이 QR은 만료됐어요.</p>'
+        : '<div class="qr-big">' + QR.svg(link, { px: 240, quiet: 2 }) + '</div>') +
+      '<div class="link-box">' + esc(link) + '</div>' +
+      '<div class="row mt16" style="justify-content:center">' +
+      '<button class="btn primary sm" data-act="admin-copy-link" data-link="' + esc(link) + '">링크 복사</button>' +
+      '<button class="btn ghost sm" data-act="admin-print" data-id="' + esc(r.id) + '">인쇄</button>' +
+      '<button class="btn quiet sm" data-act="admin-qr-close">닫기</button>' +
+      '</div></div></div>';
+  }
+  function printSheetHtml(roundId) {
+    var round = adminRoundOf(roundId);
+    if (!round) return '';
+    return '<div class="print-head"><h1>' + esc(round.title) + '</h1><p>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + ' · ' + esc(round.place) + '</p></div>' +
+      '<div class="print-grid" style="grid-template-columns:1fr">' +
+      '<div class="print-item"><div class="pn">공통 입장 QR</div>' + QR.svg(joinLink(round.joinCode), { px: 320, quiet: 2 }) +
+      '<div class="pc">이름 + 휴대폰 뒷 4자리로 입장 · 코드 ' + esc(round.joinCode) + '</div></div>' +
+      '</div>';
+  }
+
+  /* ============================================================
+     렌더
+     ============================================================ */
+  function render() {
+    var head = document.getElementById('site-head');
+    if (head) head.innerHTML = headerInner();
+    var appEl = document.getElementById('app');
+    if (!appEl) return;
+    var body = '';
+    if (view.mode === 'admin') body = adminView();
+    else if (view.mode === 'vote') body = voteView();
+    else if (view.mode === 'apply') body = applyView();
+    else body = introView();
+    appEl.innerHTML = body + qrModal() + toastHtml();
+    try {
+      var cls = [];
+      if (view.mode === 'admin') cls.push('has-bar');
+      if (view.mode === 'intro' && !view.submitted) cls.push('has-dock');
+      document.body.className = cls.join(' ');
+    } catch (e) {}
+    var sheet = document.getElementById('print-sheet');
+    if (sheet && view.printSheet && view.adminRoundId) sheet.innerHTML = printSheetHtml(view.adminRoundId);
+  }
+
+  /* ============================================================
+     액션
+     ============================================================ */
+  var actions = {
+    'mode': function (el) {
+      var mode = el.getAttribute('data-mode');
+      if (mode === 'vote') { view.entryError = ''; view.joinCode = ''; }
+      if (mode === 'admin') {
+        go('admin');
+        if (API.isSignedIn() && !view.adminRounds.length) loadAdmin();
+        return;
+      }
+      go(mode);
+      if (mode !== 'admin' && view.mode !== 'vote' && !view.ready && !view.loading) loadPublic();
+    },
+    'reload': function () { loadPublic(); },
+    'go-apply': function () { go('apply'); },
+    'intro-apply': function (el) {
+      var id = el.getAttribute('data-id');
+      if (id === '__11__') { view.tab = '11'; view.form.roundId = ''; go('apply'); return; }
+      var round = roundOf(id);
+      view.tab = round ? round.type : '44';
+      view.form.roundId = id;
+      go('apply');
+    },
+    'entry-landing': function () { view.joinCode = ''; view.entry = null; go('vote'); },
+    'toast-close': function () { view.toast = ''; render(); },
+    'tab': function (el) {
+      view.tab = el.getAttribute('data-tab');
+      view.form.roundId = '';
+      view.formError = '';
+      render();
+    },
+    'gender': function (el) { view.form.gender = el.getAttribute('data-val'); render(); },
+    'apply-submit': async function () {
+      if (view.submitting) return;
+      var f = view.form;
+      var round = roundOf(f.roundId) || firstRoundOf(view.tab);
+      var check = Core.validateApplication({
+        name: f.name, gender: f.gender, age: f.age, phone: f.phone,
+        consentPrivacy: f.privacy, consentRefund: f.refund, consentMedia: f.media
+      }, round);
+      if (!check.ok) { view.formError = check.reason; render(); return; }
+      view.submitting = true; view.formError = '';
+      render();
+      try {
+        var dup = false;
+        try { dup = await API.isDuplicate(round.id, f.phone); } catch (e) { dup = false; }
+        if (dup) { view.formError = '이미 같은 회차에 신청된 번호예요. 진행자에게 문의해 주세요.'; }
+        else {
+          var app = {
+            id: Core.util.uid('a'), roundId: round.id, type: round.type,
+            name: String(f.name || '').trim(), gender: f.gender, age: Number(f.age),
+            phone: String(f.phone || '').trim(), region: String(f.region || '').trim(),
+            job: String(f.job || '').trim(), intro: String(f.intro || '').trim(),
+            hobbies: String(f.hobbies || '').trim(), ideal: String(f.ideal || '').trim(),
+            mbti: Core.util.normalizeMbti(f.mbti),
+            avoidFriends: !!String(f.avoidNote || '').trim(),
+            avoidNote: String(f.avoidNote || '').trim(),
+            allergies: String(f.allergies || '없음').trim() || '없음',
+            channel: f.channel || '인스타',
+            consentMedia: !!f.media, consentPrivacy: !!f.privacy, consentRefund: !!f.refund,
+            paid: false, confirmed: false, number: null, memo: ''
+          };
+          var saved = await API.createApplication(app);
+          view.submitted = { app: saved || app, round: round };
+          view.form = { gender: '', avoidNote: '', media: false, privacy: false, refund: false, roundId: '', channel: '인스타', mbti: '' };
+          loadPublic();
+        }
+      } catch (e) {
+        view.formError = e.message || '신청을 접수하지 못했어요. 잠시 후 다시 시도해 주세요.';
+      }
+      view.submitting = false;
+      render();
+      try { window.scrollTo(0, 0); } catch (e) {}
+    },
+    'apply-again': function () { view.submitted = null; view.formError = ''; render(); },
+
+    /* ----- 운영자 ----- */
+    'admin-login': async function () {
+      if (view.adminBusy) return;
+      var email = String(view.adminEmail || '').trim();
+      var pw = String(view.adminPw || '');
+      if (!email || !pw) { view.adminError = '이메일과 비밀번호를 입력해 주세요.'; render(); return; }
+      view.adminBusy = true; view.adminError = '';
+      render();
+      try {
+        await API.signIn(email, pw);
+        view.adminPw = '';
+        view.adminBusy = false;
+        toast('운영자 모드로 들어왔어요');
+        await loadAdmin();
+        go('admin');
+      } catch (e) {
+        view.adminBusy = false;
+        view.adminError = e.message || '로그인하지 못했어요.';
+        render();
+      }
+    },
+    'admin-recover': async function () {
+      var email = String(view.adminEmail || '').trim();
+      if (!email) { view.adminError = '재설정 메일을 받을 이메일을 먼저 입력해 주세요.'; render(); return; }
+      try {
+        await API.sendRecovery(email);
+        toast('재설정 메일을 보냈어요. 메일함을 확인해 주세요.');
+      } catch (e) {
+        toast(e.message || '재설정 메일을 보내지 못했어요.');
+      }
+    },
+    'admin-logout': async function () {
+      await API.signOut();
+      view.adminRounds = []; view.adminApps = []; view.adminVotes = []; view.adminInterests = [];
+      view.adminRoundId = null; view.adminTab = 'rounds'; view.adminNewRound = false; view.adminError = '';
+      toast('로그아웃했어요');
+      go('intro');
+      loadPublic();
+    },
+    'admin-refresh': function () { loadAdmin(); },
+    'admin-tab': function (el) { view.adminTab = el.getAttribute('data-tab'); render(); },
+    'admin-round': async function (el) {
+      view.adminRoundId = el.getAttribute('data-id');
+      view.adminBusy = true; render();
+      try { await loadAdminRound(view.adminRoundId, true); } catch (e) { view.adminError = e.message; }
+      view.adminBusy = false; render();
+    },
+    'admin-status': async function (el) {
+      var r = adminRoundOf(view.adminRoundId);
+      if (!r) return;
+      var status = el.getAttribute('data-status');
+      if (status === 'revealed' && !confirmOk('결과를 공개할까요?\n참가자 화면에 매칭 결과가 열립니다.')) return;
+      try {
+        await API.updateRound(r.id, { status: status });
+        toast('회차 상태를 "' + Core.STATUS_LABEL[status] + '"(으)로 바꿨어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-lock': async function (el) {
+      var r = adminRoundOf(view.adminRoundId);
+      if (!r) return;
+      var lock = el.getAttribute('data-lock');
+      if (lock === 'closed' && !confirmOk('회차를 종료할까요?\n지금부터 이 회차의 입장 링크와 QR은 모두 만료되어 "종료된 회차입니다"로 차단됩니다.')) return;
+      try {
+        if (lock === 'closed') await API.updateRound(r.id, { status: 'closed' });
+        else await API.updateRound(r.id, { entry_lock: lock });
+        toast(lock === 'open' ? '입장을 열었어요' : lock === 'locked' ? '입장을 잠시 잠갔어요' : '회차를 종료했어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-strict': async function (el) {
+      var r = adminRoundOf(view.adminRoundId);
+      if (!r) return;
+      try {
+        await API.updateRound(r.id, { strict_roster: !!el.checked });
+        toast(el.checked ? '확정 명단 외 입장을 차단해요' : '이 회차 신청자면 번호 없이도 입장할 수 있어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-newround': function () {
+      view.adminNewRound = !view.adminNewRound;
+      view.roundError = '';
+      if (view.adminNewRound) view.adminTab = 'rounds';
+      render();
+    },
+    'admin-createround': async function () {
+      var f = view.roundForm || {};
+      if (!String(f.title || '').trim()) { view.roundError = '회차 이름을 입력해 주세요'; render(); return; }
+      if (!f.date) { view.roundError = '날짜를 입력해 주세요'; render(); return; }
+      try {
+        var created = await API.createRound({
+          id: Core.util.uid('r'), type: f.type === '11' ? '11' : '44',
+          title: String(f.title).trim(), date: f.date, time: f.time || '19:00',
+          endTime: f.endTime || '21:00',
+          place: String(f.place || '서울대입구역 인근 (확정 후 안내)').trim(),
+          fee: Number(f.fee || 0), note: '', status: 'open',
+          entryLock: 'open', strictRoster: true, joinCode: Core.util.newToken().slice(0, 6)
+        });
+        view.adminNewRound = false;
+        view.roundForm = {};
+        view.roundError = '';
+        if (created && created.id) view.adminRoundId = created.id;
+        toast('새 회차를 만들었어요');
+        await loadAdmin();
+      } catch (e) { view.roundError = e.message; render(); }
+    },
+    'admin-delround': async function (el) {
+      if (!confirmOk('이 회차와 신청·투표 기록을 모두 삭제할까요?\n되돌릴 수 없습니다.')) return;
+      var id = el.getAttribute('data-id');
+      try {
+        await API.deleteRound(id);
+        view.adminRoundId = null;
+        toast('회차를 삭제했어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-paid': async function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      try {
+        await API.updateApplication(a.id, { paid: !!el.checked });
+        a.paid = !!el.checked;
+        toast(a.name + '님 입금 ' + (a.paid ? '완료' : '대기') + '로 바꿨어요');
+        render();
+      } catch (e) { toast(e.message); render(); }
+    },
+    'admin-assign': async function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      await assignSlot(a, el.value ? Number(el.value) : null);
+    },
+    'admin-assign-slot': async function (el) {
+      var id = el.value;
+      if (!id) return;
+      var a = appOf(id);
+      if (!a) return;
+      await assignSlot(a, Number(el.getAttribute('data-num')));
+    },
+    'admin-unassign': async function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      try {
+        await API.updateApplication(a.id, { number: null });
+        toast('배정을 해제했어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-confirm': async function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      try {
+        var patch = { confirmed: !a.confirmed };
+        if (a.confirmed && a.number != null) patch.number = null;
+        await API.updateApplication(a.id, patch);
+        toast(!a.confirmed ? a.name + '님을 확정했어요' : '확정을 취소했어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-auto': async function (el) {
+      var roundId = el.getAttribute('data-id');
+      var count = 0;
+      try {
+        var targets = view.adminApps.filter(function (a) { return a.confirmed && a.number == null; });
+        for (var i = 0; i < targets.length; i++) {
+          var slot = Core.nextFreeSlot(view.adminApps, roundId, targets[i].gender);
+          if (!slot) break;
+          await API.updateApplication(targets[i].id, { number: slot, confirmed: true });
+          targets[i].number = slot;
+          count++;
+        }
+        toast(count ? count + '명을 자동 배치했어요' : '배치할 확정자가 없어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-copy': function (el) {
+      var r = adminRoundOf(el.getAttribute('data-id'));
+      if (r) copy(joinLink(r.joinCode), '공통 입장 링크를 복사했어요');
+    },
+    'admin-copy-link': function (el) { copy(el.getAttribute('data-link'), '링크를 복사했어요'); },
+    'admin-qr': function (el) { view.qr = { kind: 'common', id: el.getAttribute('data-id') }; render(); },
+    'admin-qr-close': function (el) {
+      if (el && el.getAttribute && el.getAttribute('data-stop')) return;
+      view.qr = null;
+      render();
+    },
+    'admin-print': function (el) {
+      var id = el.getAttribute('data-id') || view.adminRoundId;
+      var round = adminRoundOf(id);
+      if (!round) return;
+      view.printSheet = true;
+      view.adminRoundId = round.id;
+      var sheet = document.getElementById('print-sheet');
+      if (sheet) sheet.innerHTML = printSheetHtml(round.id);
+      try { window.print(); } catch (e) {}
+    },
+    'admin-reissue': async function (el) {
+      var id = el.getAttribute('data-id');
+      var code = Core.util.newToken().slice(0, 6);
+      try {
+        await API.updateRound(id, { join_code: code });
+        toast('공통 코드를 ' + code + ' 로 새로 만들었어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-csv': function (el) {
+      var round = adminRoundOf(el.getAttribute('data-id'));
+      if (!round) return;
+      copy(Core.csvFor(round, view.adminApps), '신청자 CSV를 복사했어요 — 엑셀에 붙여넣으세요');
+    },
+    'admin-delapp': async function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      if (!confirmOk(a.name + '님 신청을 삭제할까요?')) return;
+      try {
+        await API.deleteApplication(a.id);
+        toast('삭제했어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+
+    /* ----- 참가자 ----- */
+    'entry-common': async function () {
+      if (view.busy === 'entry') return;
+      var rid = view.entryRoundId || (view.rounds[0] && view.rounds[0].id);
+      if (!rid) { view.entryError = '회차를 선택해 주세요'; render(); return; }
+      if (!String(view.entryName || '').trim()) { view.entryError = '이름을 입력해 주세요.'; render(); return; }
+      if (Core.util.digits(view.entryPhone).length < 4) { view.entryError = '휴대폰 뒷 4자리를 입력해 주세요.'; render(); return; }
+      await doLookup(rid, view.entryName, view.entryPhone);
+    },
+    'entry-check': async function () {
+      await reloadEntry();
+      var e = view.entry;
+      if (e && e.ok && e.phase === 'preview') toast('아직 입장 시간이 아니에요' + (e.opensAt ? ' — ' + e.opensAt + '부터 입장할 수 있어요' : ''));
+    },
+    'entry-vote': function (el) { view.votePick = Number(el.getAttribute('data-num')); render(); },
+    'entry-vote-submit': async function () {
+      var e = view.entry;
+      if (!e || !e.ok || view.busy === 'vote') return;
+      var pick = view.votePick || (e.myVote ? Number(e.myVote) : null);
+      if (!pick) { toast('상대 번호를 먼저 선택해 주세요'); return; }
+      view.busy = 'vote'; render();
+      try {
+        var res = await API.castVote(e.round.id, e.app.id, pick);
+        view.votePick = null;
+        if (res && res.ok === false) toast(res.reason || '지금은 투표할 수 없어요');
+        else toast(Core.util.numLabel(Core.util.partnerGender(e.app.gender), pick) + '으로 제출했어요');
+        await reloadEntry();
+      } catch (err) { toast(err.message); }
+      view.busy = '';
+      render();
+    },
+    'entry-result': function () { view.resultOpen = true; render(); },
+    'entry-interest': async function (el) {
+      var e = view.entry;
+      if (!e || !e.ok) return;
+      try {
+        var res = await API.sendInterest(e.round.id, e.app.id, el.getAttribute('data-id'));
+        toast(res && res.ok === false ? (res.reason || '요청을 보내지 못했어요') : '대화 요청을 보냈어요 · 상대 수락을 기다리는 중이에요');
+        view.resultOpen = true;
+        await reloadEntry();
+      } catch (err) { toast(err.message); }
+    },
+    'entry-accept': async function (el) {
+      var e = view.entry;
+      if (!e || !e.ok) return;
+      try {
+        var res = await API.respondInterest(el.getAttribute('data-id'), e.app.id, 'accepted');
+        toast(res && res.ok === false ? '수락하지 못했어요' : '수락했어요 — 서로 연락처가 공개됐어요');
+        await reloadEntry();
+      } catch (err) { toast(err.message); }
+    },
+    'entry-decline': async function (el) {
+      var e = view.entry;
+      if (!e || !e.ok) return;
+      if (!confirmOk('대화 요청을 정중히 거절할까요?\n연락처는 공개되지 않습니다.')) return;
+      try {
+        await API.respondInterest(el.getAttribute('data-id'), e.app.id, 'declined');
+        toast('정중히 거절했어요');
+        await reloadEntry();
+      } catch (err) { toast(err.message); }
+    },
+    'entry-copy': function (el) { copy(el.getAttribute('data-text'), '연락처를 복사했어요'); },
+    'entry-memo': function (el) {
+      var e = view.entry;
+      if (!e || !e.ok) return;
+      var num = el.getAttribute('data-num');
+      view.memo = view.memo || {};
+      view.memo[num] = el.value;
+      var saved = document.querySelector('[data-memo-saved="' + num + '"]');
+      if (saved) saved.textContent = el.value ? '저장 중…' : '';
+      queueMemoSave(e.app.id);
+    },
+    'entry-logout': function () {
+      clearCreds();
+      view.entry = null; view.joinCode = ''; view.entryRoundId = '';
+      view.entryName = ''; view.entryPhone = ''; view.entryError = '';
+      view.memo = {}; view.votePick = null; view.resultOpen = false;
+      go('vote');
+    }
+  };
+
+  /* ---------- 번호 배정 ---------- */
+  async function assignSlot(app, number) {
+    if (number != null) {
+      if (!(number >= 1 && number <= 4)) { toast('번호는 1~4만 가능합니다'); return; }
+      var taken = Core.slotApp(view.adminApps, app.roundId, app.gender, number);
+      if (taken && taken.id !== app.id) { toast('이미 ' + Core.util.numLabel(app.gender, number) + ' 자리에 ' + taken.name + '님이 있어요'); return; }
+    }
+    try {
+      await API.updateApplication(app.id, number == null ? { number: null } : { number: number, confirmed: true });
+      toast(number == null ? '배정을 해제했어요' : '번호를 배정했어요');
+      await loadAdmin();
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---------- 메모 저장(디바운스) ---------- */
+  var memoTimer = null, memoAppId = null;
+  function queueMemoSave(appId) {
+    memoAppId = appId;
+    if (typeof setTimeout !== 'function') return;
+    if (memoTimer) clearTimeout(memoTimer);
+    memoTimer = setTimeout(async function () {
+      memoTimer = null;
+      var id = memoAppId;
+      if (!id) return;
+      try {
+        await API.saveMemo(id, Core.stringifyMemo(view.memo));
+        var nodes = document.querySelectorAll('[data-memo-saved]');
+        for (var i = 0; i < nodes.length; i++) {
+          var k = nodes[i].getAttribute('data-memo-saved');
+          nodes[i].textContent = (view.memo && view.memo[k]) ? '저장됨' : '';
+        }
+      } catch (e) {
+        var n2 = document.querySelectorAll('[data-memo-saved]');
+        for (var j = 0; j < n2.length; j++) n2[j].textContent = '저장 실패';
+      }
+    }, 700);
+  }
+
+  /* ---------- 입력 동기화 ---------- */
+  function syncField(el) {
+    var key = el.getAttribute('data-field');
+    if (!key) return false;
+    var isCheck = el.type === 'checkbox';
+    var val = isCheck ? !!el.checked : el.value;
+    if (key === 'entryRoundId') { view.entryRoundId = val; return true; }
+    if (key === 'entryName') { view.entryName = val; return true; }
+    if (key === 'entryPhone') { view.entryPhone = val; view.entryError = ''; return true; }
+    if (key === 'adminEmail') { view.adminEmail = val; return true; }
+    if (key === 'adminPw') { view.adminPw = val; return true; }
+    if (view.adminNewRound && ['title', 'type', 'date', 'time', 'endTime', 'place', 'fee'].indexOf(key) >= 0) {
+      view.roundForm[key] = val;
+      return true;
+    }
+    view.form[key] = val;
+    return true;
+  }
+
+  function run(name, el, e) {
+    var fn = actions[name];
+    if (!fn) {
+      if (typeof console !== 'undefined' && console.warn) console.warn('알 수 없는 액션:', name);
+      return;
+    }
+    var out;
+    try { out = fn(el || {}, e || {}); } catch (err) {
+      if (typeof console !== 'undefined' && console.error) console.error(err);
+      return;
+    }
+    if (out && typeof out.then === 'function') {
+      out.catch(function (err) {
+        if (typeof console !== 'undefined' && console.error) console.error(err);
+      });
+    }
+  }
+
+  function bind() {
+    document.addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el.getAttribute) {
+        var act = el.getAttribute('data-act');
+        if (act) { run(act, el, e); return; }
+        el = el.parentNode;
+      }
+    });
+    var onValue = function (e) {
+      var el = e.target;
+      while (el && el.getAttribute) {
+        var act = el.getAttribute('data-act');
+        if (act) { run(act, el, e); return; }
+        if (el.getAttribute('data-field')) { syncField(el); return; }
+        el = el.parentNode;
+      }
+    };
+    document.addEventListener('change', onValue);
+    document.addEventListener('input', function (e) {
+      var el = e.target;
+      if (!el || !el.getAttribute) return;
+      if (el.getAttribute('data-act') === 'entry-memo') { run('entry-memo', el, e); return; }
+      if (el.getAttribute('data-field')) syncField(el);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e && e.key === 'Enter') {
+        var el = e.target;
+        if (el && el.getAttribute && el.getAttribute('data-enter')) {
+          var act = el.getAttribute('data-enter');
+          if (e.preventDefault) e.preventDefault();
+          run(act, el, e);
+        }
+      }
+    });
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('hashchange', function () { parseRoute(); render(); });
+    }
+  }
+
+  async function init() {
+    if (booted) return;
+    booted = true;
+    parseRoute();
+    bind();
+    render();
+    await loadPublic();
+    if (view.mode === 'admin' && API.isSignedIn()) await loadAdmin();
+    var creds = readCreds();
+    if (creds && creds.roundId && view.mode === 'vote') {
+      view.entryRoundId = creds.roundId;
+      view.entryName = creds.name;
+      view.entryPhone = creds.phone;
+      await doLookup(creds.roundId, creds.name, creds.phone);
+    }
+  }
+
+  return {
+    init: init, render: render, go: go, view: view, actions: actions, run: run, headerInner: headerInner,
+    _internal: {
+      parseRoute: parseRoute, voteView: voteView, introView: introView, applyView: applyView,
+      adminView: adminView, participantView: participantView, resultModel: resultModel,
+      timelineHtml: timelineHtml, printSheetHtml: printSheetHtml, seatsFor: seatsFor, loadPublic: loadPublic,
+      loadAdmin: loadAdmin, doLookup: doLookup
+    }
+  };
+})();

@@ -1,0 +1,339 @@
+/* ============================================================
+   API — Supabase(Fetch REST · RPC · Auth) 직접 호출
+   외부 SDK·CDN 없이 단일 index.html 로 동작한다.
+   ============================================================ */
+var API = (function () {
+  'use strict';
+
+  var CONFIG = {
+    URL: 'https://yihssqunojdvnufhsolw.supabase.co',
+    KEY: 'sb_publishable_YDDsAWvWW3aARGqqwX9Hew_7LuEDzUo'
+  };
+
+  var SESSION_KEY = 'numelti_admin_v1';
+  var session = null;
+  var sessionLoaded = false;
+
+  /* ---------- 오류 ---------- */
+  function apiError(message, status, data) {
+    var e = new Error(message || '요청을 처리하지 못했어요.');
+    e.status = status || 0;
+    e.data = data || null;
+    return e;
+  }
+  function pickMessage(data, status) {
+    if (data) {
+      if (data.msg) {
+        if (data.msg === 'Invalid login credentials') return '이메일 또는 비밀번호가 맞지 않아요.';
+        return data.error_description || data.msg;
+      }
+      if (data.message) {
+        if (/duplicate key/i.test(data.message)) return '이미 접수된 내용이 있어요.';
+        return data.message;
+      }
+      if (data.error_description) return data.error_description;
+      if (data.error) return String(data.error);
+    }
+    if (status === 401) {
+      if (/invalid.*(login|credentials)/i.test(String((data && data.msg) || ''))) return '이메일 또는 비밀번호가 맞지 않아요.';
+      return '로그인이 만료됐어요. 다시 로그인해 주세요.';
+    }
+    return '요청을 처리하지 못했어요. (오류 ' + status + ')';
+  }
+
+  /* ---------- 운영자 세션(sessionStorage) ---------- */
+  function store() {
+    try { return typeof sessionStorage !== 'undefined' ? sessionStorage : null; } catch (e) { return null; }
+  }
+  function loadSession() {
+    if (sessionLoaded) return session;
+    sessionLoaded = true;
+    var s = store();
+    if (!s) return null;
+    try {
+      var raw = s.getItem(SESSION_KEY);
+      if (raw) session = JSON.parse(raw);
+    } catch (e) { session = null; }
+    if (session && (!session.access_token || !session.refresh_token)) session = null;
+    return session;
+  }
+  function saveSession(next) {
+    session = next;
+    sessionLoaded = true;
+    var s = store();
+    if (!s) return;
+    try { s.setItem(SESSION_KEY, JSON.stringify(next)); } catch (e) { /* 용량 초과 등은 무시 */ }
+  }
+  function clearSession() {
+    session = null;
+    sessionLoaded = true;
+    var s = store();
+    if (!s) return;
+    try { s.removeItem(SESSION_KEY); } catch (e) { /* 무시 */ }
+  }
+  function applyAuth(data, fallbackEmail) {
+    if (!data || !data.access_token) return null;
+    saveSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_at: Date.now() + (Number(data.expires_in || 3600) * 1000),
+      email: (data.user && data.user.email) || fallbackEmail || ''
+    });
+    return session;
+  }
+  function currentSession() { return loadSession(); }
+  function isSignedIn() { return !!loadSession(); }
+  function adminEmail() { var s = loadSession(); return s ? (s.email || '') : ''; }
+
+  async function ensureToken(force) {
+    var s = loadSession();
+    if (!s) return null;
+    var fresh = s.expires_at ? (s.expires_at - 60000 > Date.now()) : false;
+    if (!force && fresh) return s.access_token;
+    var data;
+    try {
+      data = await authRequest('/auth/v1/token?grant_type=refresh_token', { refresh_token: s.refresh_token });
+    } catch (e) {
+      clearSession();
+      return null;
+    }
+    var next = applyAuth(data, s.email);
+    return next ? next.access_token : null;
+  }
+
+  /* ---------- Auth ---------- */
+  async function authRequest(path, body, token) {
+    var headers = { apikey: CONFIG.KEY, 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    var res, text = '', data = null;
+    try {
+      res = await fetch(CONFIG.URL + path, { method: 'POST', headers: headers, body: JSON.stringify(body || {}) });
+    } catch (e) {
+      throw apiError('서버에 닿지 않았어요. 인터넷 연결을 확인해 주세요.', 0);
+    }
+    try { text = await res.text(); } catch (e) { text = ''; }
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    if (!res.ok) throw apiError(pickMessage(data, res.status), res.status, data);
+    return data;
+  }
+
+  async function signIn(email, password) {
+    var data = await authRequest('/auth/v1/token?grant_type=password', {
+      email: String(email || '').trim(),
+      password: String(password || '')
+    });
+    return applyAuth(data, email);
+  }
+  async function signOut() {
+    var s = loadSession();
+    clearSession();
+    if (s && s.access_token) {
+      try { await authRequest('/auth/v1/logout', {}, s.access_token); } catch (e) { /* 무시 */ }
+    }
+  }
+  function sendRecovery(email) {
+    return authRequest('/auth/v1/recover', { email: String(email || '').trim() });
+  }
+
+  /* ---------- 공통 요청 ---------- */
+  async function request(path, opts) {
+    opts = opts || {};
+    var attempt = 0;
+    while (true) {
+      var headers = { apikey: CONFIG.KEY };
+      var token = CONFIG.KEY;
+      if (opts.auth === 'admin') {
+        var t = await ensureToken(attempt > 0);
+        if (!t) throw apiError('로그인이 만료됐어요. 다시 로그인해 주세요.', 401);
+        token = t;
+      }
+      headers.Authorization = 'Bearer ' + token;
+      if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+      if (opts.prefer) headers.Prefer = opts.prefer;
+
+      var res, text = '', data = null;
+      try {
+        res = await fetch(CONFIG.URL + path, {
+          method: opts.method || 'GET',
+          headers: headers,
+          body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
+        });
+      } catch (e) {
+        throw apiError('서버에 닿지 않았어요. 인터넷 연결을 확인해 주세요.', 0);
+      }
+      try { text = await res.text(); } catch (e) { text = ''; }
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+
+      if (!res.ok) {
+        if (res.status === 401 && opts.auth === 'admin' && attempt === 0) { attempt++; continue; }
+        throw apiError(pickMessage(data, res.status), res.status, data);
+      }
+      return data;
+    }
+  }
+  function enc(v) { return encodeURIComponent(String(v == null ? '' : v)); }
+
+  /* ---------- 행 ↔ 화면 모델 ---------- */
+  function mapRound(r) {
+    return {
+      id: r.id, type: r.type, title: r.title, date: r.date, time: r.time,
+      endTime: r.end_time, place: r.place, fee: Number(r.fee || 0), note: r.note || '',
+      status: r.status, entryLock: r.entry_lock, strictRoster: r.strict_roster !== false,
+      joinCode: r.join_code, createdAt: r.created_at
+    };
+  }
+  function mapApp(a) {
+    return {
+      id: a.id, roundId: a.round_id, type: a.type, name: a.name, gender: a.gender,
+      age: a.age, phone: a.phone, region: a.region, job: a.job, intro: a.intro,
+      hobbies: a.hobbies, ideal: a.ideal, mbti: a.mbti || '',
+      avoidFriends: !!a.avoid_friends, avoidNote: a.avoid_note || '',
+      allergies: a.allergies, channel: a.channel,
+      consentMedia: !!a.consent_media, consentPrivacy: a.consent_privacy !== false,
+      consentRefund: a.consent_refund !== false,
+      paid: !!a.paid, confirmed: !!a.confirmed,
+      number: a.number == null ? null : Number(a.number),
+      memo: a.memo || '', createdAt: a.created_at
+    };
+  }
+  function mapVote(v) {
+    return { roundId: v.round_id, voterId: v.voter_id, targetNumber: Number(v.target_number) };
+  }
+  function mapInterest(i) {
+    return {
+      id: i.id, roundId: i.round_id, fromId: i.from_id, toId: i.to_id,
+      status: i.status, createdAt: i.created_at, updatedAt: i.updated_at
+    };
+  }
+  function roundToRow(r) {
+    var row = {
+      id: r.id, type: r.type, title: r.title, date: r.date, time: r.time,
+      end_time: r.endTime || r.time, place: r.place, fee: Number(r.fee || 0),
+      note: r.note || '', status: r.status, entry_lock: r.entryLock,
+      strict_roster: r.strictRoster !== false, join_code: r.joinCode
+    };
+    return row;
+  }
+  function appToRow(a) {
+    return {
+      id: a.id, round_id: a.roundId, type: a.type, name: a.name, gender: a.gender,
+      age: Number(a.age), phone: a.phone, region: a.region || '', job: a.job || '',
+      intro: a.intro || '', hobbies: a.hobbies || '', ideal: a.ideal || '',
+      mbti: a.mbti || '', avoid_friends: !!a.avoidFriends, avoid_note: a.avoidNote || '',
+      allergies: a.allergies || '없음', channel: a.channel || '인스타',
+      consent_media: !!a.consentMedia, consent_privacy: !!a.consentPrivacy,
+      consent_refund: !!a.consentRefund,
+      paid: !!a.paid, confirmed: !!a.confirmed,
+      number: a.number == null ? null : Number(a.number),
+      memo: a.memo || ''
+    };
+  }
+
+  /* ---------- 공개(참가자) ---------- */
+  async function listRounds() {
+    var rows = await request('/rest/v1/rounds?select=*&order=date.asc,time.asc');
+    return (rows || []).map(mapRound);
+  }
+  async function seatCounts() {
+    var rows = await request('/rest/v1/rpc/get_round_seat_counts', { method: 'POST', body: {} });
+    var out = {};
+    (rows || []).forEach(function (r) {
+      out[r.round_id] = { M: Number(r.male_count || 0), F: Number(r.female_count || 0) };
+    });
+    return out;
+  }
+  async function isDuplicate(roundId, phone) {
+    var v = await request('/rest/v1/rpc/check_application_duplicate', {
+      method: 'POST', body: { p_round_id: roundId, p_phone: phone }
+    });
+    return v === true;
+  }
+  async function createApplication(app) {
+    /* anon 은 applications SELECT 권한이 없으므로 return=representation 을 쓰지 않는다
+       (행은 화면에서 만든 값과 동일하므로 그대로 사용) */
+    await request('/rest/v1/applications', {
+      method: 'POST', body: appToRow(app), prefer: 'return=minimal'
+    });
+    return app;
+  }
+  async function lookup(roundId, name, phone) {
+    return await request('/rest/v1/rpc/participant_lookup', {
+      method: 'POST', body: { p_round_id: roundId, p_name: name, p_phone_input: phone }
+    });
+  }
+  async function castVote(roundId, appId, targetNumber) {
+    return await request('/rest/v1/rpc/participant_cast_vote', {
+      method: 'POST', body: { p_round_id: roundId, p_app_id: appId, p_target_number: Number(targetNumber) }
+    });
+  }
+  async function saveMemo(appId, memo) {
+    return await request('/rest/v1/rpc/participant_save_memo', {
+      method: 'POST', body: { p_app_id: appId, p_memo: String(memo == null ? '' : memo) }
+    });
+  }
+  async function sendInterest(roundId, fromId, toId) {
+    return await request('/rest/v1/rpc/participant_send_interest', {
+      method: 'POST', body: { p_round_id: roundId, p_from_id: fromId, p_to_id: toId }
+    });
+  }
+  async function respondInterest(interestId, toId, decision) {
+    return await request('/rest/v1/rpc/participant_respond_interest', {
+      method: 'POST', body: { p_interest_id: interestId, p_to_id: toId, p_decision: decision }
+    });
+  }
+
+  /* ---------- 운영자 ---------- */
+  async function adminRounds() {
+    var rows = await request('/rest/v1/rounds?select=*&order=date.asc,time.asc', { auth: 'admin' });
+    return (rows || []).map(mapRound);
+  }
+  async function adminApplications(roundId) {
+    var rows = await request('/rest/v1/applications?select=*&round_id=eq.' + enc(roundId) + '&order=created_at.asc', { auth: 'admin' });
+    return (rows || []).map(mapApp);
+  }
+  async function adminVotes(roundId) {
+    var rows = await request('/rest/v1/votes?select=*&round_id=eq.' + enc(roundId), { auth: 'admin' });
+    return (rows || []).map(mapVote);
+  }
+  async function adminInterests(roundId) {
+    var rows = await request('/rest/v1/interests?select=*&round_id=eq.' + enc(roundId) + '&order=created_at.asc', { auth: 'admin' });
+    return (rows || []).map(mapInterest);
+  }
+  async function createRound(round) {
+    var rows = await request('/rest/v1/rounds', {
+      method: 'POST', body: roundToRow(round), prefer: 'return=representation', auth: 'admin'
+    });
+    return rows && rows[0] ? mapRound(rows[0]) : round;
+  }
+  async function updateRound(id, patch) {
+    var rows = await request('/rest/v1/rounds?id=eq.' + enc(id), {
+      method: 'PATCH', body: patch, prefer: 'return=representation', auth: 'admin'
+    });
+    return rows && rows[0] ? mapRound(rows[0]) : null;
+  }
+  async function deleteRound(id) {
+    return await request('/rest/v1/rounds?id=eq.' + enc(id), { method: 'DELETE', prefer: 'return=minimal', auth: 'admin' });
+  }
+  async function updateApplication(id, patch) {
+    var rows = await request('/rest/v1/applications?id=eq.' + enc(id), {
+      method: 'PATCH', body: patch, prefer: 'return=representation', auth: 'admin'
+    });
+    return rows && rows[0] ? mapApp(rows[0]) : null;
+  }
+  async function deleteApplication(id) {
+    return await request('/rest/v1/applications?id=eq.' + enc(id), { method: 'DELETE', prefer: 'return=minimal', auth: 'admin' });
+  }
+
+  return {
+    config: CONFIG,
+    isSignedIn: isSignedIn, adminEmail: adminEmail, currentSession: currentSession,
+    signIn: signIn, signOut: signOut, sendRecovery: sendRecovery,
+    listRounds: listRounds, seatCounts: seatCounts, isDuplicate: isDuplicate,
+    createApplication: createApplication, lookup: lookup,
+    castVote: castVote, saveMemo: saveMemo, sendInterest: sendInterest, respondInterest: respondInterest,
+    adminRounds: adminRounds, adminApplications: adminApplications, adminVotes: adminVotes,
+    adminInterests: adminInterests, createRound: createRound, updateRound: updateRound,
+    deleteRound: deleteRound, updateApplication: updateApplication, deleteApplication: deleteApplication,
+    _map: { round: mapRound, app: mapApp, roundToRow: roundToRow, appToRow: appToRow }
+  };
+})();
