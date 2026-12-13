@@ -18,7 +18,9 @@
    - 참가자용 RPC(`participant_lookup`, `participant_cast_vote`, `participant_save_memo`,
      `participant_send_interest`, `participant_respond_interest`, `get_round_seat_counts`,
      `check_application_duplicate`)
-   - 여러 번 다시 실행해도 안전합니다.
+   - 표 접근 권한(GRANT) — 이 프로젝트는 표를 만들어도 `anon`/`authenticated` 권한이 자동으로 붙지 않습니다.
+     빠뜨리면 사이트가 `42501 permission denied for table` 오류를 냅니다.
+   - 여러 번 다시 실행해도 안전합니다. **이미 표를 만든 적이 있다면, GRANT 를 위해 한 번 더 Run 해 주세요.**
 
 ### ② 운영자 계정 만들기
 Supabase 대시보드 → **Authentication → Users → Add user**

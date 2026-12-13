@@ -309,7 +309,7 @@ language sql security definer set search_path = public as $$
   );
 $$;
 
--- 10. 참가자(비로그인)도 호출할 수 있도록 실행 권한 지정
+-- 9. 참가자(비로그인)도 호출할 수 있도록 실행 권한 지정
 grant execute on function public.get_round_seat_counts() to anon, authenticated;
 grant execute on function public.check_application_duplicate(text, text) to anon, authenticated;
 grant execute on function public.participant_lookup(text, text, text) to anon, authenticated;
@@ -318,7 +318,21 @@ grant execute on function public.participant_save_memo(text, text) to anon, auth
 grant execute on function public.participant_send_interest(text, text, text) to anon, authenticated;
 grant execute on function public.participant_respond_interest(text, text, text) to anon, authenticated;
 
--- 9. 샘플 회차가 필요하면 아래 주석을 풀고 실행하세요. 운영자 화면에서 직접 만들어도 됩니다.
+-- 10. 표 접근 권한(GRANT)
+-- RLS 정책과 별개로 표 자체에 대한 권한이 있어야 합니다.
+-- 이게 없으면 anon/authenticated 요청이 `42501 permission denied for table` 로 막힙니다.
+grant usage on schema public to anon, authenticated;
+
+grant select on public.rounds to anon, authenticated;
+grant insert, update, delete on public.rounds to authenticated;
+
+grant insert on public.applications to anon;
+grant select, insert, update, delete on public.applications to authenticated;
+
+grant select, insert, update, delete on public.votes to authenticated;
+grant select, insert, update, delete on public.interests to authenticated;
+
+-- 11. 샘플 회차가 필요하면 아래 주석을 풀고 실행하세요. 운영자 화면에서 직접 만들어도 됩니다.
 -- insert into public.rounds (id, type, title, date, time, end_time, place, note, fee, status, entry_lock, strict_roster, join_code)
 -- values
 --   ('r-sample1', '44', '1월 10일 서울대입구 4:4', '2027-01-10', '19:00', '21:00',
