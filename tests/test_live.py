@@ -1,0 +1,156 @@
+"""실제 Supabase 응답으로 배포본(index.html)을 렌더해 보는 확인 스크립트.
+   네트워크가 없으면 skip 한다. (테스트 데이터를 쓰지 않고 읽기·RPC 만 호출)
+
+   python3 tests/test_live.py
+"""
+import json
+import os
+import re
+import sys
+import urllib.request
+
+import quickjs
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HTML = os.path.join(ROOT, "index.html")
+URL = "https://yihssqunojdvnufhsolw.supabase.co"
+KEY = "sb_publishable_YDDsAWvWW3aARGqqwX9Hew_7LuEDzUo"
+
+SHIM = r"""
+var __els = {};
+function __stub(id) {
+  var attrs = {};
+  var el = { id: id, innerHTML: '', textContent: '', value: '', checked: false, type: 'text',
+    className: '', style: {},
+    classList: { add: function(){}, remove: function(){}, toggle: function(){}, contains: function(){ return false; } },
+    addEventListener: function(){}, appendChild: function(){}, removeChild: function(){},
+    setAttribute: function(k,v){ attrs[k]=String(v); }, getAttribute: function(k){ return k in attrs?attrs[k]:null; },
+    querySelector: function(){ return __stub('q'); }, querySelectorAll: function(){ return []; },
+    focus: function(){}, select: function(){}, click: function(){} };
+  return el;
+}
+var document = {
+  getElementById: function (id) { if (!__els[id]) __els[id] = __stub(id); return __els[id]; },
+  createElement: function () { return __stub('new'); },
+  querySelector: function () { return __stub('q'); }, querySelectorAll: function () { return []; },
+  addEventListener: function () {}, execCommand: function () { return true; },
+  body: { className: '', appendChild: function(){}, removeChild: function(){} }
+};
+var localStorage = (function(){var m={};return{getItem:function(k){return k in m?m[k]:null;},setItem:function(k,v){m[k]=String(v);},removeItem:function(k){delete m[k];},clear:function(){m={};}};})();
+var sessionStorage = (function(){var m={};return{getItem:function(k){return k in m?m[k]:null;},setItem:function(k,v){m[k]=String(v);},removeItem:function(k){delete m[k];},clear:function(){m={};}};})();
+var location = { href: 'https://numelti-dating.vercel.app/', search: '', hash: '' };
+var navigator = { clipboard: null };
+var window = { confirm: function(){return true;}, print: function(){}, scrollTo: function(){}, addEventListener: function(){} };
+var console = { warn: function(){}, log: function(){}, error: function(){} };
+function setTimeout(){ return 0; }
+function clearTimeout(){}
+"""
+
+
+def call(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(URL + path, data=data, method="POST" if body is not None else "GET")
+    req.add_header("apikey", KEY)
+    req.add_header("Authorization", "Bearer " + KEY)
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=25) as r:
+        raw = r.read().decode()
+        return json.loads(raw) if raw else None
+
+
+def main():
+    try:
+        rounds = call("/rest/v1/rounds?select=*&order=date.asc,time.asc")
+        seats = call("/rest/v1/rpc/get_round_seat_counts", {})
+    except Exception as e:
+        print("skip: 실DB에 닿지 못했습니다 —", e)
+        return 0
+
+    lookup = call("/rest/v1/rpc/participant_lookup",
+                  {"p_round_id": rounds[0]["id"] if rounds else "x", "p_name": "없는사람", "p_phone_input": "0000"})
+    dup = call("/rest/v1/rpc/check_application_duplicate",
+               {"p_round_id": rounds[0]["id"] if rounds else "x", "p_phone": "010-0000-0000"})
+
+    c = quickjs.Context()
+    c.eval(SHIM)
+    c.eval("var __ROUNDS = " + json.dumps(rounds) + ";")
+    c.eval("var __SEATS = " + json.dumps(seats) + ";")
+    c.eval("var __LOOKUP = " + json.dumps(lookup) + ";")
+    c.eval("var __DUP = " + json.dumps(dup) + ";")
+    c.eval(r"""
+    globalThis.fetch = function (url, opts) {
+      var path = String(url).replace('https://yihssqunojdvnufhsolw.supabase.co', '');
+      var body = null;
+      if (path.indexOf('/rest/v1/rounds?') === 0) body = __ROUNDS;
+      else if (path.indexOf('/rest/v1/rpc/get_round_seat_counts') === 0) body = __SEATS;
+      else if (path.indexOf('/rest/v1/rpc/participant_lookup') === 0) body = __LOOKUP;
+      else if (path.indexOf('/rest/v1/rpc/check_application_duplicate') === 0) body = __DUP;
+      else body = { code: 'PGRST205', message: 'unexpected ' + path };
+      return Promise.resolve({
+        ok: true, status: 200,
+        text: function () { return Promise.resolve(body == null ? '' : JSON.stringify(body)); },
+        json: function () { return Promise.resolve(body); }
+      });
+    };
+    """)
+
+    html = open(HTML, encoding="utf-8").read()
+    for s in re.findall(r"<script>(.*?)</script>", html, re.S):
+        c.eval(s)
+    for _ in range(400):
+        if not c.execute_pending_job():
+            break
+
+    app = c.eval("document.getElementById('app').innerHTML")
+
+    print("실DB 응답:", len(rounds), "개 회차 / 좌석:", seats, "/ lookup:", lookup.get("reason") if isinstance(lookup, dict) else lookup)
+    ok = True
+    if rounds:
+        r = rounds[0]
+        d = c.eval("Core.util.dateLabel(%s)" % json.dumps(r["date"]))
+        expect_title = d + (" 1:1 촬영" if r["type"] == "11" else " 4:4 소개팅")
+        if expect_title not in app:
+            ok = False
+            print("  FAIL 회차 카드:", expect_title)
+        else:
+            print("  ok   회차 카드:", expect_title)
+        if "자리 남음" not in app:
+            ok = False
+            print("  FAIL 남은 자리 게이지")
+        else:
+            print("  ok   남은 자리 게이지")
+        if r["title"][:6] not in app and expect_title not in app:
+            ok = False
+            print("  FAIL 회차 제목")
+    else:
+        if "모집 중인 일정이 없어요" not in app:
+            ok = False
+            print("  FAIL 빈 일정 안내")
+        else:
+            print("  ok   빈 일정 안내")
+    if "운영자 로그인" in app or "ADMIN" in c.eval("document.getElementById('site-head').innerHTML"):
+        ok = False
+        print("  FAIL 일반 화면에 운영자 흔적")
+    else:
+        print("  ok   일반 화면에 운영자 흔적 없음")
+
+    # 실DB 참가자 조회 → 입장 폼 되돌림
+    c.eval("UI.go('vote'); UI.view.entryRoundId = " + json.dumps(rounds[0]["id"] if rounds else "x") +
+           "; UI.view.entryName = '없는사람'; UI.view.entryPhone = '0000'; UI.actions['entry-common']();")
+    for _ in range(400):
+        if not c.execute_pending_job():
+            break
+    app2 = c.eval("document.getElementById('app').innerHTML")
+    if "입력하신 이름과 번호가 명단에 없어요" in app2:
+        print("  ok   실DB 입장 조회 안내")
+    else:
+        ok = False
+        print("  FAIL 실DB 입장 조회 안내:", app2[:200])
+
+    print("\n결과:", "통과" if ok else "실패")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

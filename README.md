@@ -97,7 +97,9 @@ build.py              ← src/ → index.html 재조립
 tests/
   mock_supabase.js    ← 테스트용 Supabase 대역
   test_core.py        ← 규칙 테스트 (56개)
-  test_ui.py          ← 화면·흐름 종단 테스트 (92개)
+  test_ui.py          ← 화면·흐름 종단 테스트 (95개)
+  test_qr.py          ← QR 생성·디코딩 테스트
+  test_live.py        ← 실제 Supabase 응답으로 배포본을 렌더해 보는 확인(읽기 전용)
 ```
 
 ### 고칠 때
@@ -105,6 +107,7 @@ tests/
 python3 build.py            # src/ 수정 후 index.html 재조립
 python3 tests/test_core.py  # 규칙 테스트
 python3 tests/test_ui.py    # 화면·흐름 테스트 (mock DB 사용)
+python3 tests/test_live.py  # 실DB 응답으로 배포본 렌더 확인 (테스트 데이터 생성 없음)
 ```
 `index.html` 은 빌드 산출물이므로 직접 고치지 말고 `src/` 를 고친 뒤 다시 빌드하세요.
 
