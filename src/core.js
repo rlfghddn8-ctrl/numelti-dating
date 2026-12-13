@@ -273,7 +273,7 @@ var Core = (function () {
     if (!(age >= 19 && age <= 60)) return { ok: false, reason: '나이를 확인해 주세요 (19~60세)', field: 'age' };
     if (digits(phone).length < 10) return { ok: false, reason: '휴대폰 번호를 정확히 입력해 주세요', field: 'phone' };
     if (!data.consentPrivacy) return { ok: false, reason: '개인정보 수집·이용 동의가 필요합니다', field: 'consentPrivacy' };
-    if (!data.consentRefund) return { ok: false, reason: '환불 규정 동의가 필요합니다', field: 'consentRefund' };
+    if (round.type !== '11' && !data.consentRefund) return { ok: false, reason: '환불 규정 동의가 필요합니다', field: 'consentRefund' };
     if (round.type === '11' && !data.consentMedia) {
       return { ok: false, reason: '1:1 촬영은 초상권·2차 편집 동의가 필요합니다', field: 'consentMedia' };
     }

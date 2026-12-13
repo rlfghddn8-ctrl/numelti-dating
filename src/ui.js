@@ -495,10 +495,11 @@ var UI = (function () {
       '<div style="display:grid;gap:11px">' +
       (is11 ? '<label class="check"><input type="checkbox" data-field="media" ' + (f.media ? 'checked' : '') + '>' +
         '<span><b>초상권 · 2차 편집 · 누멜티 제품 노출에 동의합니다</b><br>촬영본은 릴스·유튜브 등에 2차 편집되어 올라갈 수 있어요.</span></label>' : '') +
-      '<label class="check"><input type="checkbox" data-field="refund" ' + (f.refund ? 'checked' : '') + '>' +
-      '<span><b>참가비 및 환불 규정에 동의합니다</b><br>3일 전까지 100% 환불 · 2일 전부터 환불 불가 · 당일 취소·노쇼 환불 불가 · 성비 미달 시 전액 환불</span></label>' +
+      (!is11 ? '<label class="check"><input type="checkbox" data-field="refund" ' + (f.refund ? 'checked' : '') + '>' +
+        '<span><b>참가비 및 환불 규정에 동의합니다</b><br>3일 전까지 100% 환불 · 2일 전부터 환불 불가 · 당일 취소·노쇼 환불 불가 · 성비 미달 시 전액 환불</span></label>' : '') +
       '<label class="check"><input type="checkbox" data-field="privacy" ' + (f.privacy ? 'checked' : '') + '>' +
-      '<span><b>개인정보 수집·이용에 동의합니다</b><br>이름, 성별, 나이, 휴대폰 번호, 지역, 직업 / 행사 진행·참가자 확인·매칭 중개 / 종료 후 30일 이내 파기. <b>매칭 실패 시 나를 선택한 상대의 번호를 2차 확인 후 공개할 수 있습니다.</b></span></label>' +
+      '<span><b>개인정보 수집·이용에 동의합니다</b><br>이름, 성별, 나이, 휴대폰 번호, 지역, 직업 / 행사 진행·참가자 확인·매칭 중개 / 종료 후 30일 이내 파기.' +
+      (!is11 ? ' <b>매칭 실패 시 나를 선택한 상대의 번호를 2차 확인 후 공개할 수 있습니다.</b>' : '') + '</span></label>' +
       '</div>' +
       '<button type="button" class="btn primary block mt24" data-act="apply-submit"' + disabled + '>' +
       (view.submitting ? '접수 중…' : (is11 ? '촬영 콘텐츠 신청하기' : '4:4 소개팅 신청하기')) + '</button>' +
