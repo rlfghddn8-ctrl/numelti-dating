@@ -285,6 +285,17 @@ def main():
     check("일시 잠금 차단", "잠금" in html_of(c), html_of(c)[:250])
     c.eval("__mock.db.rounds[0].entry_lock='open';")
 
+    print("\n[이름·번호가 틀리면 다시 입력]")
+    run(c, "entry-logout")
+    c.eval("__mock.db.rounds[0].status='voting'; UI.view.entryRoundId='r-1'; UI.view.entryName='없는사람'; UI.view.entryPhone='0002';")
+    run(c, "entry-common")
+    h = html_of(c)
+    check("입장 폼으로 되돌아옴", 'data-field="entryName"' in h and 'data-field="entryPhone"' in h, h[:250])
+    check("안내 문구", "입력하신 이름과 번호가 명단에 없어요" in h, h[:300])
+    c.eval("UI.view.entryName='이준호'; UI.view.entryPhone='9999';")
+    run(c, "entry-common")
+    check("번호만 틀려도 폼 유지", 'data-field="entryPhone"' in html_of(c), html_of(c)[:250])
+
     print("\n[공통 QR 링크 입장]")
     c.eval("UI.view.entry=null; UI.view.joinCode='NM0110'; UI.go('vote');")
     h = html_of(c)

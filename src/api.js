@@ -23,6 +23,10 @@ var API = (function () {
   }
   function pickMessage(data, status) {
     if (data) {
+      /* 아직 supabase-setup.sql 을 실행하지 않은 상태 */
+      if (data.code === 'PGRST205' || data.code === 'PGRST202' || data.code === '42P01' || data.code === '42883') {
+        return '데이터베이스 설정이 아직 안 됐어요. Supabase SQL Editor 에서 supabase-setup.sql 을 실행해 주세요.';
+      }
       if (data.msg) {
         if (data.msg === 'Invalid login credentials') return '이메일 또는 비밀번호가 맞지 않아요.';
         return data.error_description || data.msg;

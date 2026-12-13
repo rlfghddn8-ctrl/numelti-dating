@@ -197,18 +197,25 @@ var UI = (function () {
     return out;
   }
 
+  /* 이름·번호가 틀린 경우는 입장 폼으로 되돌려 다시 칠 수 있게 한다
+     (종료·잠금·미배정은 안내 카드로 막는다) */
+  function retryableReason(reason) {
+    return /입력하신 이름과 번호가 명단에 없어요|휴대폰 번호 뒷 4자리/.test(String(reason || ''));
+  }
+
   async function doLookup(roundId, name, phone) {
     view.entryLoading = true; view.entryError = ''; view.busy = 'entry';
     render();
     try {
       var res = normalizeEntry(await API.lookup(roundId, name, phone));
-      view.entry = res;
       if (res.ok) {
+        view.entry = res;
         view.memo = Core.parseMemo(res.app.memo);
         saveCreds({ roundId: roundId, name: name, phone: phone });
-        view.resultOpen = false;
       } else {
         view.entryError = res.reason || '입장할 수 없어요. 진행자에게 문의해 주세요.';
+        view.entry = retryableReason(res.reason) ? null : res;
+        if (!view.entry) clearCreds();
       }
     } catch (e) {
       view.entryError = e.message || '입장 정보를 확인하지 못했어요.';
@@ -1589,6 +1596,7 @@ var UI = (function () {
       if (!rid) { view.entryError = '회차를 선택해 주세요'; render(); return; }
       if (!String(view.entryName || '').trim()) { view.entryError = '이름을 입력해 주세요.'; render(); return; }
       if (Core.util.digits(view.entryPhone).length < 4) { view.entryError = '휴대폰 뒷 4자리를 입력해 주세요.'; render(); return; }
+      view.resultOpen = false;
       await doLookup(rid, view.entryName, view.entryPhone);
     },
     'entry-check': async function () {
