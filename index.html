@@ -1101,9 +1101,11 @@ var API = (function () {
     var row = {
       id: r.id, type: r.type, title: r.title, date: r.date, time: r.time,
       end_time: r.endTime || r.time, place: r.place, fee: Number(r.fee || 0),
-      note: r.note || '', status: r.status, entry_lock: r.entryLock,
+      status: r.status, entry_lock: r.entryLock,
       strict_roster: r.strictRoster !== false, join_code: r.joinCode
     };
+    /* note 칸이 없는 예전 스키마에서도 회차 생성이 실패하지 않게, 값이 있을 때만 보낸다 */
+    if (r.note) row.note = r.note;
     return row;
   }
   function appToRow(a) {
