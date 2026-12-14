@@ -5398,6 +5398,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   var APPLY_TEXT_FIELDS = ['name', 'phone', 'birthYear', 'height', 'region', 'job', 'avoidNote', 'allergies', 'channel', 'ideal', 'whyApply', 'mbti'];
   var APPLY_CONSENTS = ['privacy', 'refund', 'media'];
   var ROUND_FIELDS = ['title', 'type', 'date', 'time', 'endTime', 'place', 'fee', 'minBirthYear', 'maxBirthYear'];
+  function plusHours(hhmm, hours) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+    if (!m) return '';
+    var h = (Number(m[1]) + (hours || 0) + 24) % 24;
+    return (h < 10 ? '0' : '') + h + ':' + m[2];
+  }
   function syncField(el) {
     var key = el.getAttribute('data-field');
     if (!key) return false;
@@ -5420,6 +5426,16 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
     if (view.roundFormOpen && ROUND_FIELDS.indexOf(key) >= 0) {
       view.roundForm[key] = val;
+      if (key === 'time') {
+        var nextEnd = plusHours(val, 2);
+        if (nextEnd) {
+          view.roundForm.endTime = nextEnd;
+          if (typeof document !== 'undefined' && document.querySelector) {
+            var endEl = document.querySelector('[data-field="endTime"]');
+            if (endEl) endEl.value = nextEnd;
+          }
+        }
+      }
       return true;
     }
     if (APPLY_CONSENTS.indexOf(key) >= 0) { view.apply[key] = val; return true; }
