@@ -172,7 +172,17 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function toast(msg) {
     view.toast = msg;
     render();
-    if (typeof setTimeout === 'function') setTimeout(function () { view.toast = ''; render(); }, 2600);
+    if (typeof setTimeout !== 'function') return;
+    setTimeout(function () {
+      view.toast = '';
+      /* 모달(문자 인증 등)이 열려 있으면 전체를 다시 그리지 않는다 —
+         입력 중인 칸이 사라지기 때문. 토스트 상자만 지운다. */
+      var el = document.querySelector('.toast');
+      if (el && el.parentNode && el.parentNode.removeChild) {
+        try { el.parentNode.removeChild(el); } catch (e) {}
+      }
+      if (!view.modal) render();
+    }, 2600);
   }
   function fallbackCopy(text, done) {
     try {
