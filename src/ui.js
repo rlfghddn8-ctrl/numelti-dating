@@ -430,10 +430,10 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var wait = waitModeFor(r);
     var badge = r.status !== 'open' ? (r.status === 'voting' ? '진행 중' : '결과 공개')
       : (wait ? '정원 마감' : '잔여 일정');
+    var title = r.title || (Core.util.dateLabel(r.date) + ' ' + (is11 ? '1:1 촬영' : '4:4 소개팅'));
     return '<div class="round-card is-clickable' + (wait ? ' is-full' : '') + '" data-act="round-open" data-id="' + esc(r.id) + '">' +
-      '<div class="rc-top"><div><div class="rc-title">' + esc(Core.util.dateLabel(r.date)) + ' ' +
-      (is11 ? '1:1 촬영' : '4:4 소개팅') + '</div>' +
-      '<div class="rc-when">🕑 ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
+      '<div class="rc-top"><div><div class="rc-title">' + esc(title) + '</div>' +
+      '<div class="rc-when">🕑 ' + esc(Core.util.dateLabel(r.date)) + ' · ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
       '<span class="rc-badge' + (wait ? ' full' : '') + '">' + badge + '</span></div>' +
       (is11 ? '<p class="tiny muted mt12">촬영 40~60분 · 참가비 무료 · 편집본 누멜티 채널 업로드</p>' : '') +
       '<div class="seats">' +
@@ -696,11 +696,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
         seatBar('남자', Math.max(0, cap - s.M), s.M, cap) +
         '</div>' + seatSummary(r) + ageBlock(r);
     }
+    var title = r.title || (Core.util.dateLabel(r.date) + ' ' + (is11 ? '1:1 촬영' : '4:4 소개팅'));
     return '<div class="pick-card' + (on ? ' on' : '') + (fit.ok ? '' : ' off') + (wait ? ' full' : '') + '"' +
       (selectable ? ' data-act="round-pick" data-id="' + esc(r.id) + '"' : '') + '>' +
-      '<div class="rc-top"><div><div class="rc-title">' + esc(Core.util.dateLabel(r.date)) + ' ' +
-      (is11 ? '1:1 촬영' : '4:4 소개팅') + '</div>' +
-      '<div class="rc-when">🕑 ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
+      '<div class="rc-top"><div><div class="rc-title">' + esc(title) + '</div>' +
+      '<div class="rc-when">🕑 ' + esc(Core.util.dateLabel(r.date)) + ' · ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
       (on ? '<span class="pick-badge on">✓ 선택됨</span>'
         : (fit.ok ? (wait ? '<span class="pick-badge full">정원 마감</span>' : '')
           : '<span class="pick-badge off">선택 불가</span>')) + '</div>' +

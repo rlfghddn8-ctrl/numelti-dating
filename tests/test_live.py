@@ -143,7 +143,7 @@ def main():
     if rounds:
         r = rounds[0]
         d = c.eval("Core.util.dateLabel(%s)" % json.dumps(r["date"]))
-        expect_title = d + (" 1:1 촬영" if r["type"] == "11" else " 4:4 소개팅")
+        expect_title = r.get("title") or (d + (" 1:1 촬영" if r["type"] == "11" else " 4:4 소개팅"))
         if expect_title not in app:
             ok = False
             print("  FAIL 회차 카드:", expect_title)

@@ -246,12 +246,12 @@ def main():
 
     print("\n[소개 탭 — 실제 DB 회차]")
     h = html_of(c)
-    check("회차 카드", "1월 10일(일) 4:4 소개팅" in h, h[:300])
+    check("회차 카드", "1월 10일 서울대입구 4:4" in h, h[:300])
     check("남은 자리 0/4", "0자리 남음" in h)
     check("여자 자리 게이지 4", h.count("0자리 남음") == 2, h.count("0자리 남음"))
     check("FAQ", "자주 묻는 질문" in h)
     check("하단 CTA", "지금 누멜티 신청하기" in h)
-    check("1:1 회차는 일정 목록에서 제외", "1:1 촬영 콘텐츠도 모집 중이에요" in h and "1월 12일(화) 1:1 촬영" not in h,
+    check("1:1 회차는 일정 목록에서 제외", "1:1 촬영 콘텐츠도 모집 중이에요" in h and "1월 12일 1:1 촬영 콘텐츠" not in h,
           h[:200])
     check("문의처 실제 번호", "070-8979-4818" in h)
     tabs = nav_items(c)
@@ -294,7 +294,7 @@ def main():
     c.eval("__mock.setMissingRpc('get_round_age_stats', true);")
     run(c, "reload")
     h = html_of(c)
-    check("사이트는 그대로 뜬다", "다가오는 일정" in h and "1월 10일(일) 4:4 소개팅" in h, h[:200])
+    check("사이트는 그대로 뜬다", "다가오는 일정" in h and "1월 10일 서울대입구 4:4" in h, h[:200])
     check("빈 상태 안내", h.count("아직 확정된 참가자가 없어요") == 2, h.count("아직 확정된 참가자가 없어요"))
     check("빈 나이 데이터", js(c, "UI.view.ageStats") == [])
     c.eval("__mock.setMissingRpc('get_round_age_stats', false);")
