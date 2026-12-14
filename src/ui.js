@@ -798,11 +798,30 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<p class="tiny muted mt8">정면 얼굴이 잘 보이는 사진으로 3장을 골라 주세요. 눈·코·입이 가려진 사진은 반려될 수 있어요.</p>';
   }
 
+  function noticeAgeText(type) {
+    var range = Core.util.birthYearRange();
+    var fallback = String(range.max).slice(-2) + '년생 ~ ' + String(range.min).slice(-2) + '년생';
+    var chosen = view.apply && view.apply.roundId ? roundOf(view.apply.roundId) : null;
+    if (chosen && chosen.type === type) {
+      var chosenLimit = Core.roundAgeLimitLabel(chosen);
+      if (chosenLimit) return chosenLimit;
+    }
+    var list = (view.rounds || []).filter(function (r) {
+      return r.type === type && r.status === 'open' && !Core.hasStarted(r);
+    });
+    if (!list.length) return fallback;
+    var labels = list.map(function (r) { return Core.roundAgeLimitLabel(r); });
+    var first = labels[0];
+    var allSame = labels.every(function (l) { return l === first; });
+    if (allSame && first) return first;
+    var anyLimit = labels.some(function (l) { return !!l; });
+    return anyLimit ? (fallback + ' (회차별 상이)') : fallback;
+  }
+
   /* ---------- 참가 안내(신청서 전 게이트) ---------- */
   function noticeCard(type) {
     var is11 = type === '11';
-    var range = Core.util.birthYearRange();
-    var ages = String(range.max).slice(-2) + '년생 ~ ' + String(range.min).slice(-2) + '년생';
+    var ages = noticeAgeText(type);
     return '<div class="card notice-card">' +
       '<div class="notice-pin">📌 참가 안내</div>' +
       '<h2 class="notice-title">신청한 모든 분이 자동으로 참가 확정되는 것은 아닙니다.</h2>' +
