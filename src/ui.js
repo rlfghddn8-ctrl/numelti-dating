@@ -1594,7 +1594,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (app.number == null) return '';
     var memos = view.memo || {};
     var html = '<div class="card mt16"><div class="card-title">상대방 메모장</div>' +
-      '<p class="card-sub">라운드가 끝날 때마다 한 줄씩 적어두면 선택할 때 도움이 돼요.<br>작성한 메모는 운영진에게 공개되지 않습니다.</p>' +
+      '<p class="card-sub">라운드가 끝날 때마다 한 줄씩 적어두면 선택할 때 도움이 돼요.</p>' +
       '<div class="memo-list">';
     for (var n = 1; n <= 4; n++) {
       var val = memos[String(n)] || '';
