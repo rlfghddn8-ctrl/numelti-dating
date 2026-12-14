@@ -3403,7 +3403,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<div class="photo-grid">' + Photo.SLOTS.map(function (s) {
         return photoSlot(s, photos[s.key] || {});
       }).join('') + '</div>' +
-      photoNote(photos) +
+      '<div data-photo-note>' + photoNote(photos) + '</div>' +
       '<div class="divider"></div>' +
       '<div class="field"><span class="lbl">한 줄 이상형 <b>*</b> <span class="tiny muted" style="font-weight:600">5자 이상 25자 이하</span></span>' +
       '<input type="text" data-field="ideal" value="' + esc(a.ideal || '') + '" maxlength="25">' +
@@ -3432,7 +3432,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (st.uploading) inner = '<div class="ph-loading">올리는 중…</div>';
     else if (st.thumb) inner = '<img src="' + esc(st.thumb) + '" alt="' + esc(slot.label) + '">';
     else inner = '<div class="ph-empty"><span class="ph-plus" aria-hidden="true">＋</span><span>' + esc(slot.short || '사진 선택') + '</span></div>';
-    return '<div class="photo-slot' + (st.thumb ? ' done' : '') + (st.error ? ' bad' : '') + '">' +
+    return '<div class="photo-slot' + (st.thumb ? ' done' : '') + (st.error ? ' bad' : '') + '" data-slot-wrap="' + esc(slot.key) + '">' +
       '<label class="ph-pick">' + inner +
       '<input type="file" accept="image/*" data-act="photo-pick" data-slot="' + esc(slot.key) + '"></label>' +
       '<div class="ph-cap">' + esc(slot.label) + '</div>' +
@@ -4796,27 +4796,27 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       render();
       toast('일정을 선택했어요');
     },
-    /* 본인 사진 3장 */
+    /* 본인 사진 3장 — 해당 슬롯만 부분 교체해 다른 슬롯의 파일 선택창이 끊기지 않게 한다 */
     'photo-pick': async function (el) {
       var slot = el.getAttribute('data-slot');
       var file = el.files && el.files[0];
       if (!slot) return;
       if (!file) return;
       view.photo[slot] = { url: '', thumb: '', uploading: true, error: '', fallback: false };
-      render();
+      updatePhotoSlot(slot);
       try {
         var res = await Photo.pick(slot, file);
         view.photo[slot] = { url: res.url, thumb: res.thumb, uploading: false, error: '', fallback: !!res.fallback };
       } catch (e) {
         view.photo[slot] = { url: '', thumb: '', uploading: false, error: (e && e.message) || '사진을 올리지 못했어요', fallback: false };
       }
-      render();
+      updatePhotoSlot(slot);
     },
     'photo-clear': function (el) {
       var slot = el.getAttribute('data-slot');
       if (!slot) return;
       view.photo[slot] = emptyPhoto();
-      render();
+      updatePhotoSlot(slot);
     },
     'apply-submit': async function () { await submitApply(); },
     'apply-again': function () {
@@ -5490,16 +5490,31 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
 
   /* 입력 이벤트는 하나씩 나눠 둔다 — 테스트에서 직접 부를 수 있게 UI._internal 로도 내보낸다. */
+  function updatePhotoSlot(slotKey) {
+    if (typeof document === 'undefined' || !document.querySelector) { render(); return; }
+    var wrap = document.querySelector('[data-slot-wrap="' + slotKey + '"]');
+    var def = null;
+    for (var i = 0; i < Photo.SLOTS.length; i++) {
+      if (Photo.SLOTS[i].key === slotKey) { def = Photo.SLOTS[i]; break; }
+    }
+    if (!wrap || !def) { render(); return; }
+    wrap.outerHTML = photoSlot(def, (view.photo && view.photo[slotKey]) || {});
+    var note = document.querySelector('[data-photo-note]');
+    if (note) note.innerHTML = photoNote(view.photo || {});
+  }
   function isSelectEl(el) {
     return String((el && (el.tagName || el.nodeName)) || '').toUpperCase() === 'SELECT';
   }
-  /* click 위임: select 는 click 시점에 값이 아직 이전 값이라 반드시 change 로만 처리한다
-     (그러지 않으면 '번호' 셀렉트를 여는 순간 미배정(null) 패치가 나간다) */
+  function isFileInputEl(el) {
+    return String((el && (el.tagName || el.nodeName)) || '').toUpperCase() === 'INPUT' &&
+      String(el.type || '').toLowerCase() === 'file';
+  }
+  /* click 위임: select 와 file input 은 반드시 change 로만 처리한다 */
   function onClick(e) {
     var el = e && e.target;
     while (el && el.getAttribute) {
       if (el.getAttribute('data-stop')) return;   /* 모달 안쪽 클릭은 배경까지 올라가지 않는다 */
-      if (isSelectEl(el)) return;
+      if (isSelectEl(el) || isFileInputEl(el)) return;
       var act = el.getAttribute('data-act');
       if (act) { run(act, el, e); return; }
       el = el.parentNode;
