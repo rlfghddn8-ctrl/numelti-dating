@@ -431,8 +431,10 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var badge = r.status !== 'open' ? (r.status === 'voting' ? '진행 중' : '결과 공개')
       : (wait ? '정원 마감' : '잔여 일정');
     var title = r.title || (Core.util.dateLabel(r.date) + ' ' + (is11 ? '1:1 촬영' : '4:4 소개팅'));
+    var limit = Core.roundAgeLimitLabel(r);
     return '<div class="round-card is-clickable' + (wait ? ' is-full' : '') + '" data-act="round-open" data-id="' + esc(r.id) + '">' +
       '<div class="rc-top"><div><div class="rc-title">' + esc(title) + '</div>' +
+      '<div class="tiny muted mt4">🎂 참여 가능 나이 · <b>' + esc(limit || '전 연령(제한 없음)') + '</b></div>' +
       '<div class="rc-when">🕑 ' + esc(Core.util.dateLabel(r.date)) + ' · ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
       '<span class="rc-badge' + (wait ? ' full' : '') + '">' + badge + '</span></div>' +
       (is11 ? '<p class="tiny muted mt12">촬영 40~60분 · 참가비 무료 · 편집본 누멜티 채널 업로드</p>' : '') +

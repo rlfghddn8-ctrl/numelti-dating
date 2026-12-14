@@ -247,6 +247,7 @@ def main():
     print("\n[소개 탭 — 실제 DB 회차]")
     h = html_of(c)
     check("회차 카드", "1월 10일 서울대입구 4:4" in h, h[:300])
+    check("회차 카드 참여 가능 나이 표시", "참여 가능 나이" in h and "전 연령(제한 없음)" in h, h[:400])
     check("남은 자리 0/4", "0자리 남음" in h)
     check("여자 자리 게이지 4", h.count("0자리 남음") == 2, h.count("0자리 남음"))
     check("FAQ", "자주 묻는 질문" in h)
