@@ -455,14 +455,14 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<circle cx="78" cy="148" r="3.4" fill="#F4E5D3" opacity="0.55"/>' +
       '<text x="152" y="150" text-anchor="middle" font-size="8.5" font-weight="800" letter-spacing="1.6" fill="#F6E6D3">NUMELTI</text>' +
       /* 몸통 */
-      '<rect x="52" y="76" width="136" height="56" rx="16" fill="url(#gmCream)" stroke="#E2D1BD" stroke-width="1.5"/>' +
+      '<rect x="52" y="76" width="136" height="56" rx="16" fill="url(#gmCream)" stroke="#DECAB2" stroke-width="1.5"/>' +
       '<rect x="62" y="112" width="50" height="8" rx="4" fill="#EADCCB"/>' +
       /* 젤라또 통 + 돌아가는 젤라또 */
       '<rect x="66" y="46" width="54" height="62" rx="17" fill="#FFFDF9" stroke="#DCCAB5" stroke-width="1.6"/>' +
       '<g transform="translate(93 77)"><g class="gm-swirl">' +
-      '<circle r="19" fill="url(#gmGelato)" opacity="0.92"/>' +
-      '<path d="M0 -13 A13 13 0 1 1 -13 0" fill="none" stroke="#B07C4C" stroke-width="3.4" stroke-linecap="round" opacity="0.85"/>' +
-      '<path d="M4 -6 A9 9 0 1 1 -8 4" fill="none" stroke="#E6C79A" stroke-width="2.6" stroke-linecap="round" opacity="0.9"/>' +
+      '<circle r="19" fill="url(#gmGelato)"/>' +
+      '<path d="M0 0 L0 -13.5 M0 0 L11.5 7.5 M0 0 L-11.5 7.5" fill="none" stroke="#FFF8EC" stroke-width="4.6" stroke-linecap="round"/>' +
+      '<circle r="3.4" fill="#8A5C36"/>' +
       '</g></g>' +
       '<rect x="72" y="52" width="8" height="50" rx="4" fill="#FFFFFF" opacity="0.65"/>' +
       /* 뚜껑 */
