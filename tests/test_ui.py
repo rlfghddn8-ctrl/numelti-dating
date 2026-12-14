@@ -793,6 +793,7 @@ def main():
     check("매칭 집계 표", "쌍방 매칭" in h and "한쪽만" in h)
     check("2차 연결 표", "2차 연결" in h and "수락 완료" in h, h[:200])
     check("남2 & 여3 쌍방 매칭 표기", "쌍방 매칭 2쌍" in h, h[h.find("match-summary"):][:200])
+    check("운영자 참가자 메모 카드", "참가자 상대방 메모" in h and "재밌으심" in h, h[h.find("참가자 상대방 메모"):][:300])
 
     print("\n[운영자 — QR · CSV · 회차 생성/수정]")
     run(c, "admin-tab", **{"data-tab": "place"})

@@ -1348,6 +1348,28 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
         ? '<div class="table-wrap"><table class="tbl"><thead><tr><th>요청한 사람</th><th>받은 사람</th><th>상태</th><th>요청 시각</th></tr></thead><tbody>' +
         interestRows + '</tbody></table></div>'
         : '<p class="muted small mt8">아직 없어요. 한쪽만 선택한 참가자가 결과 화면에서 [〇〇님과 대화해 보기]를 누르면 여기에 쌓입니다.</p>') +
+      '</div>' +
+      adminMemoCard(apps);
+  }
+  function adminMemoCard(apps) {
+    var memoRows = apps.map(function (a) {
+      var parsed = Core.parseMemo(a.memo);
+      var partnerG = Core.util.partnerGender(a.gender);
+      var items = [];
+      for (var n = 1; n <= 4; n++) {
+        var txt = String(parsed[String(n)] || '').trim();
+        if (txt) {
+          items.push('<div style="margin-bottom:4px"><b>' + Core.util.numLabel(partnerG, n) + '</b> ' + esc(txt) + '</div>');
+        }
+      }
+      if (!items.length) return '';
+      return '<tr><td class="name">' + Core.util.numLabel(a.gender, a.number) +
+        '<span class="sub">' + esc(a.name) + '</span></td><td>' + items.join('') + '</td></tr>';
+    }).filter(Boolean).join('');
+    return '<div class="card mt16"><div class="card-title">참가자 상대방 메모</div>' +
+      (memoRows
+        ? '<div class="table-wrap mt12"><table class="tbl"><thead><tr><th>작성자</th><th>상대방별 메모</th></tr></thead><tbody>' + memoRows + '</tbody></table></div>'
+        : '<p class="muted small mt8">아직 참가자가 작성한 메모가 없어요.</p>') +
       '</div>';
   }
 
@@ -1572,7 +1594,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (app.number == null) return '';
     var memos = view.memo || {};
     var html = '<div class="card mt16"><div class="card-title">상대방 메모장</div>' +
-      '<p class="card-sub">라운드가 끝날 때마다 한 줄씩 적어두면 선택할 때 도움이 돼요.</p>' +
+      '<p class="card-sub">라운드가 끝날 때마다 한 줄씩 적어두면 선택할 때 도움이 돼요.<br>작성한 메모는 매칭 참고용으로 운영진에게 공유될 수 있어요.</p>' +
       '<div class="memo-list">';
     for (var n = 1; n <= 4; n++) {
       var val = memos[String(n)] || '';
