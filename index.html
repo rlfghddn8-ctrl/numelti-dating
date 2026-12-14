@@ -2210,8 +2210,7 @@ var Core = (function () {
     if (round && round.place) lines.push('· 장소: ' + round.place);
     if (amount > 0) {
       lines.push('· 참가비: ' + money(amount) + ' (' + accountText() + ')');
-      var deadline = round ? payDeadlineLabel(round) : '';
-      lines.push('· 입금 기한: ' + (deadline || '안내 후 3일 이내') + ' (사정이 있으면 미리 알려 주세요)');
+      lines.push('· 입금 기한: 금일 오후 10시(22:00)까지 (사정이 있으면 미리 알려 주세요)');
       lines.push('');
       lines.push('입금자명은 신청하실 때 이름' + (who ? '(' + who + ')' : '') + '과 똑같이 적어 주세요.');
       lines.push('입금이 확인되면 참가가 최종 확정되고, 번호와 자리를 따로 안내드립니다.');
