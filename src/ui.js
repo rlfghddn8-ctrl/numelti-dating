@@ -45,7 +45,13 @@ var UI = (function () {
     entryError: '', entryLoading: false, entry: null,
     memo: {}, votePick: null, resultOpen: false,
 
-    qr: null, printSheet: false, toast: '', msg: null
+    qr: null, printSheet: false, toast: '', msg: null,
+
+    /* 젤라또 머신 → '현재 일정' 시트
+       gelatoTurned: 한 번이라도 돌린 기계인가(다시 누르면 바로 열린다)
+       gelatoOpen: 시트가 열려 있는가 · gelatoSpinning: 1초 도는 중인가
+       gelatoOpening: 방금 열려서 여는 애니메이션을 한 번만 재생하는 표시 */
+    gelatoTurned: false, gelatoOpen: false, gelatoSpinning: false, gelatoOpening: false
   };
   var booted = false;
 
@@ -190,6 +196,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     } catch (e) {}
   }
   function go(mode) {
+    /* 다른 화면으로 나가면 '현재 일정' 시트는 닫아 둔다(돌린 기계 상태는 남긴다) */
+    if (mode !== 'intro') { view.gelatoOpen = false; view.gelatoOpening = false; }
     view.mode = mode;
     setHash(mode);
     render();
@@ -383,7 +391,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
      소개
      ============================================================ */
   function introView() {
-    var html = '<div class="wrap">' + hero() + upcoming() + howSection() + whySection() + faqSection() + oneOnOneBand() + foot() + '</div>';
+    var html = '<div class="wrap">' + hero() + gelatoSection() + howSection() + whySection() + faqSection() + oneOnOneBand() + foot() + '</div>';
     html += ctaDock();
     return html;
   }
@@ -406,21 +414,136 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function chip(icon, text) {
     return '<span class="chip"><span aria-hidden="true">' + icon + '</span>' + esc(text) + '</span>';
   }
-  function upcoming() {
-    if (!view.ready && view.loading) {
-      return '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2>' + '<div class="mt16">' + loadingCard('일정을 불러오는 중…') + '</div></section>';
-    }
-    if (view.loadError) {
-      return '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2><div class="mt16">' + errorCard(view.loadError) + '</div></section>';
-    }
+  /* ============================================================
+     젤라또 머신 → '현재 일정' 시트
+     기계를 오른쪽으로 밀거나(24px) 톡 누르면 기계가 1초 돌고,
+     그 뒤 일정 목록이 팝업 시트로 열린다. 일정은 본문이 아니라 시트 안에만 산다.
+     ============================================================ */
+  var GELATO_SWIPE = 24;      /* 이만큼 오른쪽으로 밀면 돌아간다 (px) */
+  var GELATO_SPIN_MS = 1000;  /* 기계가 도는 시간 — 이 뒤에 시트가 열린다 */
+
+  function gelatoHint() {
+    if (view.gelatoSpinning) return '기계를 돌리는 중…';
+    if (view.gelatoTurned) return '<b>현재 일정</b> 다시 보기';
+    return '오른쪽으로 밀어서 <b>현재 일정</b> 보기' +
+      '<span class="gelato-arrow" aria-hidden="true">→</span>';
+  }
+  function gelatoSection() {
+    var cls = 'gelato-mach' + (view.gelatoSpinning ? ' spinning' : '') + (view.gelatoTurned && !view.gelatoSpinning ? ' turned' : '');
+    return '<section class="sec gelato-sec">' +
+      '<div class="gelato-card">' +
+      '<div class="gelato-kicker">🍨 누멜티 젤라또 머신</div>' +
+      '<button type="button" class="' + cls + '" data-act="gelato-turn" data-gelato="1"' +
+      ' aria-haspopup="dialog" aria-label="젤라또 기계를 돌려 현재 일정 보기">' + gelatoSvg() + '</button>' +
+      '<p class="gelato-hint">' + gelatoHint() + '</p>' +
+      '</div></section>';
+  }
+  /* 돌아가는 손잡이(.gm-rotor)와 젤라또(.gm-swirl)는 translate 로 축을 옮긴 안쪽 g 에 있어
+     어떤 브라우저에서도 제자리에서 돈다. */
+  function gelatoSvg() {
+    return '<svg class="gm-svg" viewBox="0 0 240 176" aria-hidden="true" focusable="false">' +
+      '<defs>' +
+      '<linearGradient id="gmCream" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFCF7"/><stop offset="1" stop-color="#F1E3D2"/></linearGradient>' +
+      '<linearGradient id="gmBrown" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5A3620"/><stop offset="1" stop-color="#35200F"/></linearGradient>' +
+      '<linearGradient id="gmGelato" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F8E9CC"/><stop offset="1" stop-color="#C68A54"/></linearGradient>' +
+      '</defs>' +
+      '<ellipse cx="120" cy="162" rx="74" ry="8" fill="#E3D3BF" opacity="0.55"/>' +
+      /* 받침대 */
+      '<rect x="44" y="124" width="152" height="34" rx="13" fill="url(#gmBrown)"/>' +
+      '<rect x="56" y="131" width="128" height="9" rx="4.5" fill="#6E4529" opacity="0.55"/>' +
+      '<circle cx="66" cy="148" r="3.4" fill="#F4E5D3" opacity="0.9"/>' +
+      '<circle cx="78" cy="148" r="3.4" fill="#F4E5D3" opacity="0.55"/>' +
+      '<text x="152" y="150" text-anchor="middle" font-size="8.5" font-weight="800" letter-spacing="1.6" fill="#F6E6D3">NUMELTI</text>' +
+      /* 몸통 */
+      '<rect x="52" y="76" width="136" height="56" rx="16" fill="url(#gmCream)" stroke="#E2D1BD" stroke-width="1.5"/>' +
+      '<rect x="62" y="112" width="50" height="8" rx="4" fill="#EADCCB"/>' +
+      /* 젤라또 통 + 돌아가는 젤라또 */
+      '<rect x="66" y="46" width="54" height="62" rx="17" fill="#FFFDF9" stroke="#DCCAB5" stroke-width="1.6"/>' +
+      '<g transform="translate(93 77)"><g class="gm-swirl">' +
+      '<circle r="19" fill="url(#gmGelato)" opacity="0.92"/>' +
+      '<path d="M0 -13 A13 13 0 1 1 -13 0" fill="none" stroke="#B07C4C" stroke-width="3.4" stroke-linecap="round" opacity="0.85"/>' +
+      '<path d="M4 -6 A9 9 0 1 1 -8 4" fill="none" stroke="#E6C79A" stroke-width="2.6" stroke-linecap="round" opacity="0.9"/>' +
+      '</g></g>' +
+      '<rect x="72" y="52" width="8" height="50" rx="4" fill="#FFFFFF" opacity="0.65"/>' +
+      /* 뚜껑 */
+      '<rect x="60" y="30" width="66" height="20" rx="10" fill="#A9764C"/>' +
+      '<rect x="68" y="35" width="50" height="6" rx="3" fill="#C79A72" opacity="0.85"/>' +
+      '<rect x="84" y="21" width="18" height="10" rx="5" fill="#4A2C18"/>' +
+      /* 오른쪽으로 돌아가는 손잡이 */
+      '<g transform="translate(166 100)">' +
+      '<circle r="18" fill="#FFFFFF" stroke="#D9C6B2" stroke-width="1.6"/>' +
+      '<g class="gm-rotor">' +
+      '<rect x="-4" y="-3.2" width="34" height="6.4" rx="3.2" fill="#A9764C"/>' +
+      '<circle cx="32" cy="0" r="7" fill="#4A2C18"/>' +
+      '<circle cx="32" cy="0" r="2.6" fill="#F4E5D3" opacity="0.8"/>' +
+      '</g>' +
+      '<circle r="6" fill="#4A2C18"/>' +
+      '<circle r="2.2" fill="#F4E5D3" opacity="0.85"/>' +
+      '</g>' +
+      /* 반짝임 */
+      '<circle cx="206" cy="52" r="3" fill="#E4C7A6"/>' +
+      '<circle cx="214" cy="66" r="1.8" fill="#E4C7A6"/>' +
+      '<circle cx="46" cy="64" r="2.4" fill="#E4C7A6" opacity="0.8"/>' +
+      '</svg>';
+  }
+
+  /* 시트 본문 — 다가오는 일정 카드들 (예전 본문 섹션이 여기로 옮겨 왔다) */
+  function scheduleBody() {
+    if (!view.ready && view.loading) return loadingCard('일정을 불러오는 중…');
+    if (view.loadError) return errorCard(view.loadError);
     var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type !== '11'; });
-    var html = '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2>' +
-      '<p class="sec-sub">입금 확인된 자리만큼 실시간으로 줄어요. 정원이 다 차면 대기 신청을 받아요.</p>';
+    var html = '<p class="sheet-lead">입금 확인된 자리만큼 실시간으로 줄어요. 정원이 다 차면 대기 신청을 받아요.</p>';
     if (!rounds.length) {
       html += '<div class="card mt16 center muted">지금은 모집 중인 일정이 없어요. 다음 회차를 기다려 주세요.</div>';
     }
     rounds.forEach(function (r) { html += roundCard(r); });
-    return html + '</section>';
+    return html;
+  }
+  /* 시트는 늘 그려 두고 닫힌 상태(보이지 않음)로 둔다 — 열 때 CSS 전환이 걸리도록
+     opening 은 '이번 렌더에서만' 여는 애니메이션을 붙이는 표시다. */
+  function scheduleSheet(opening) {
+    var open = !!view.gelatoOpen;
+    return '<div class="sheet-back' + (open ? ' is-open' : '') + (open && opening ? ' is-opening' : '') + '"' +
+      ' data-act="schedule-close" data-schedule-back="1"' + (open ? '' : ' aria-hidden="true"') + '>' +
+      '<div class="sheet" data-stop="1" role="dialog" aria-modal="true" aria-labelledby="schedule-title">' +
+      '<div class="sheet-head"><h3 id="schedule-title">현재 일정</h3>' +
+      '<button type="button" class="sheet-x" data-act="schedule-close" aria-label="현재 일정 닫기">' +
+      '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">' +
+      '<path d="M5.5 5.5l9 9M14.5 5.5l-9 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+      '</svg></button></div>' +
+      '<div class="sheet-body">' + scheduleBody() + '</div>' +
+      '<div class="sheet-foot"><button type="button" class="btn primary block" data-act="schedule-apply">지금 누멜티 신청하기</button></div>' +
+      '</div></div>';
+  }
+
+  /* 기계 돌리기: 1초 뒤 시트가 열린다 */
+  function turnGelato() {
+    if (view.gelatoOpen) return;
+    if (view.gelatoTurned) { openSchedule(); return; }   /* 이미 돌린 기계는 바로 열기 */
+    if (view.gelatoSpinning) return;
+    view.gelatoSpinning = true;
+    render();                                            /* spinning 클래스로 회전 시작 */
+    if (typeof setTimeout !== 'function') { openSchedule(); return; }
+    setTimeout(openSchedule, GELATO_SPIN_MS);
+  }
+  function openSchedule() {
+    if (view.gelatoOpen) return;
+    view.gelatoSpinning = false;
+    view.gelatoTurned = true;
+    view.gelatoOpen = true;
+    view.gelatoOpening = true;   /* 이번 렌더에서만 열리는 애니메이션 */
+    render();
+    try {
+      var x = document.querySelector ? document.querySelector('.sheet-x') : null;
+      if (x && x.focus) x.focus();
+    } catch (e) {}
+  }
+  function closeSchedule() {
+    if (!view.gelatoOpen) return;
+    view.gelatoOpen = false;
+    view.gelatoOpening = false;
+    view.gelatoSpinning = false;
+    render();
   }
   function roundCard(r) {
     var s = seatsFor(r);
@@ -1927,11 +2050,17 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     else if (view.mode === 'vote') body = voteView();
     else if (view.mode === 'apply') body = applyView();
     else body = introView();
-    appEl.innerHTML = body + qrModal() + applyConfirmModal() + applyModals() + waitModal() + messageModal() + photoViewer() + toastHtml();
+    var sheet = '';
+    if (view.mode === 'intro') {
+      sheet = scheduleSheet(view.gelatoOpening);
+      view.gelatoOpening = false;      /* 여는 애니메이션은 한 번만 — 다음 렌더부터는 조용히 열린 상태 */
+    }
+    appEl.innerHTML = body + sheet + qrModal() + applyConfirmModal() + applyModals() + waitModal() + messageModal() + photoViewer() + toastHtml();
     try {
       var cls = [];
       if (view.mode === 'admin') cls.push('has-bar');
       if (view.mode === 'intro' && !view.submitted) cls.push('has-dock');
+      if (view.mode === 'intro' && view.gelatoOpen) cls.push('sheet-open');
       document.body.className = cls.join(' ');
     } catch (e) {}
     var sheet = document.getElementById('print-sheet');
@@ -1955,6 +2084,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     },
     'reload': function () { loadPublic(); },
     'go-apply': function () { go('apply'); },
+    /* 젤라또 기계 → 1초 뒤 '현재 일정' 시트 */
+    'gelato-turn': function () { turnGelato(); },
+    'schedule-open': function () { openSchedule(); },      /* 타이머가 부르는 내부 액션(테스트도 쓴다) */
+    'schedule-close': function () { closeSchedule(); },
+    'schedule-apply': function () { go('apply'); },         /* 시트 닫고 신청 화면으로 */
     /* 일정 카드 클릭 → 확인 모달 → 신청서(참가 안내부터) */
     'round-open': function (el) {
       var id = el.getAttribute('data-id');
@@ -2903,6 +3037,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (el.getAttribute('data-field')) syncField(el);
   }
   function onKeydown(e) {
+    /* '현재 일정' 시트는 ESC 로도 닫힌다 */
+    if (e && (e.key === 'Escape' || e.key === 'Esc') && view.gelatoOpen) { closeSchedule(); return; }
     if (e && e.key === 'Enter') {
       var el = e.target;
       if (el && el.getAttribute && el.getAttribute('data-enter')) {
@@ -2913,11 +3049,67 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
   }
 
+  /* ---------- 젤라또 기계 제스처 — 오른쪽으로 밀기 · 톡 누르기 ----------
+     포인터 이벤트로 터치와 마우스를 함께 받는다(아이폰 사파리 포함).
+     세로로 끌면 페이지 스크롤에 양보하고, 가로로 24px 넘게 밀면 기계가 돈다. */
+  var gdrag = { on: false, id: null, x: 0, y: 0, dx: 0, moved: false, anymove: false, el: null };
+
+  function gelatoNodeOf(node) {
+    while (node && node.getAttribute) {
+      if (node.getAttribute('data-gelato') != null) return node;
+      if (node.getAttribute('data-stop')) return null;
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function onGelatoDown(e) {
+    if (!e || view.gelatoOpen || view.gelatoSpinning) return;
+    if (e.button != null && e.button !== 0) return;
+    var el = gelatoNodeOf(e.target);
+    if (!el) return;
+    gdrag.on = true; gdrag.el = el;
+    gdrag.id = (e.pointerId == null ? null : e.pointerId);
+    gdrag.x = Number(e.clientX || 0); gdrag.y = Number(e.clientY || 0);
+    gdrag.dx = 0; gdrag.moved = false; gdrag.anymove = false;
+  }
+  function onGelatoMove(e) {
+    if (!gdrag.on || !e) return;
+    if (gdrag.id != null && e.pointerId != null && e.pointerId !== gdrag.id) return;
+    var dx = Number(e.clientX || 0) - gdrag.x;
+    var dy = Number(e.clientY || 0) - gdrag.y;
+    if (Math.abs(dy) > 8 || Math.abs(dx) > 8) gdrag.anymove = true;
+    if (!gdrag.moved && Math.abs(dy) > Math.abs(dx) + 8) return;   /* 세로 스크롤에 양보 */
+    gdrag.dx = dx;
+    if (Math.abs(dx) > 6) gdrag.moved = true;
+    if (gdrag.el && gdrag.el.style) {
+      /* 손으로 미는 느낌 — 오른쪽으로 밀면 살짝 기운다 */
+      gdrag.el.style.transform = 'translateX(' + Math.max(-4, Math.min(22, dx * 0.3)) + 'px) rotate(' +
+        Math.max(-8, Math.min(30, dx * 0.4)) + 'deg)';
+    }
+  }
+  function onGelatoUp() {
+    if (!gdrag.on) return;
+    var dx = gdrag.dx, anymove = gdrag.anymove, el = gdrag.el;
+    gdrag.on = false; gdrag.el = null; gdrag.dx = 0; gdrag.moved = false; gdrag.anymove = false;
+    if (el && el.style) el.style.transform = '';
+    /* 오른쪽으로 24px 넘게 밀었거나, 끌지 않고 톡 누른 경우에만 돈다 */
+    if (Math.abs(dx) >= GELATO_SWIPE || !anymove) turnGelato();
+  }
+  function onGelatoCancel() {
+    var el = gdrag.el;
+    gdrag.on = false; gdrag.el = null; gdrag.dx = 0; gdrag.moved = false; gdrag.anymove = false;
+    if (el && el.style) el.style.transform = '';
+  }
+
   function bind() {
     document.addEventListener('click', onClick);
     document.addEventListener('change', onChange);
     document.addEventListener('input', onInput);
     document.addEventListener('keydown', onKeydown);
+    document.addEventListener('pointerdown', onGelatoDown);
+    document.addEventListener('pointermove', onGelatoMove);
+    document.addEventListener('pointerup', onGelatoUp);
+    document.addEventListener('pointercancel', onGelatoCancel);
     if (typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('hashchange', function () { parseRoute(); render(); });
     }
@@ -2950,6 +3142,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       loadAdmin: loadAdmin, doLookup: doLookup, syncField: syncField, stepBody: stepBody,
       applyData: applyData, submitApply: submitApply,
       onClick: onClick, onChange: onChange, onInput: onInput, waitModal: waitModal,
+      onGelatoDown: onGelatoDown, onGelatoMove: onGelatoMove, onGelatoUp: onGelatoUp, onGelatoCancel: onGelatoCancel,
+      gelatoSection: gelatoSection, scheduleSheet: scheduleSheet, scheduleBody: scheduleBody,
+      turnGelato: turnGelato, openSchedule: openSchedule, closeSchedule: closeSchedule,
       adminSelected: adminSelected, selectedList: selectedList, contactsText: contactsText,
     }
   };

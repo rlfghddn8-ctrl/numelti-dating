@@ -262,6 +262,100 @@ def main():
           "운영자 로그인" not in h and "운영자 모드" not in h and "ADMIN" not in head_of(c),
           head_of(c)[:200])
 
+    print("\n[젤라또 머신 — 본문에는 기계만, 일정은 시트에만]")
+    h = html_of(c)
+    btn_i = h.find("유튜브 촬영 1:1 소개팅 무료 신청하기")
+    gel_i = h.find('data-gelato="1"')
+    how_i = h.find("이렇게 진행돼요")
+    check("본문에 젤라또 머신", btn_i > 0 and gel_i > 0, (btn_i, gel_i))
+    check("머신은 1:1 버튼 아래 · 진행 안내 위", btn_i < gel_i < how_i, (btn_i, gel_i, how_i))
+    check("본문에 일정 목록 섹션이 없다", "다가오는 일정" not in h and 'class="sec-title">현재 일정' not in h)
+    check("시트는 기본으로 닫힘", "sheet-back" in h and "sheet-back is-open" not in h,
+          h[h.find("sheet-back") - 60:][:220])
+    check("시트 닫힌 상태는 aria-hidden", 'data-schedule-back="1" aria-hidden="true"' in h, h[-1200:])
+    check("시트 제목 '현재 일정'", 'id="schedule-title">현재 일정' in h)
+    check("우측 상단 X 닫기 버튼", 'class="sheet-x" data-act="schedule-close"' in h, h[-900:])
+    check("시트 안에 회차 카드", 'data-act="round-open" data-id="r-1"' in h)
+    check("밀기 안내 문구", "오른쪽으로 밀어서" in h and "현재 일정</b> 보기" in h)
+    check("시트 하단 지금 신청 버튼", 'data-act="schedule-apply"' in h and "지금 누멜티 신청하기" in h)
+
+    print("\n[젤라또 머신 — 오른쪽으로 밀어야 돌아간다]")
+
+    def swipe(dx, dy=0):
+        """포인터 제스처 한 번 (누름 → 이동 → 뗌)"""
+        c.eval("(function(){ var el = __stub('g'); el.setAttribute('data-gelato','1');"
+               " UI._internal.onGelatoDown({ target: el, clientX: 100, clientY: 100, pointerId: 1, button: 0 });"
+               " UI._internal.onGelatoMove({ clientX: %d, clientY: %d, pointerId: 1 });"
+               " UI._internal.onGelatoUp({ clientX: %d, clientY: %d, pointerId: 1 }); })()"
+               % (100 + dx, 100 + dy, 100 + dx, 100 + dy))
+        drain(c)
+
+    swipe(12)
+    check("짧게 밀면 안 돌아감", js(c, "UI.view.gelatoSpinning") is False)
+    check("아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
+    swipe(6, 60)
+    check("세로로 끌면 스크롤에 양보", js(c, "UI.view.gelatoSpinning") is False, js(c, "UI.view.gelatoTurned"))
+    c.eval("globalThis.__timers = []; setTimeout = function(fn, ms){ __timers.push({ ms: ms, fn: fn }); return 1; };")
+    swipe(40)
+    h = html_of(c)
+    check("오른쪽으로 24px 넘게 밀면 회전 시작", js(c, "UI.view.gelatoSpinning") is True)
+    check("회전 클래스", "gelato-mach spinning" in h, h[h.find("gelato-mach"):][:80])
+    check("도는 동안 안내 문구 교체", "기계를 돌리는 중" in h)
+    check("1초(1000ms) 뒤에 열리도록 예약", js(c, "__timers.map(function(t){ return t.ms; })") == [1000],
+          js(c, "__timers.map(function(t){ return t.ms; })"))
+    check("1초 전에는 시트가 닫혀 있다", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in h)
+    c.eval("__timers.pop().fn()")
+    drain(c)
+    h = html_of(c)
+    check("1초 뒤 '현재 일정' 시트가 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h)
+    check("여는 애니메이션은 한 번만", "is-opening" in h)
+    check("열린 시트에 일정 카드", "1월 10일 서울대입구 4:4" in h and 'data-act="round-open" data-id="r-1"' in h)
+    check("기계는 돌린 상태로 남는다", js(c, "UI.view.gelatoTurned") is True and "gelato-mach turned" in h,
+          h[h.find("gelato-mach"):][:80])
+    c.eval("setTimeout = function(fn){ return 0; };")
+
+    print("\n[현재 일정 시트 — X · 배경 닫기 · 다시 열기]")
+    run(c, "schedule-close")
+    h = html_of(c)
+    check("X 닫기", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in h)
+    check("본문은 그대로, 안내만 '다시 보기'", "현재 일정</b> 다시 보기" in h, h[h.find("gelato-hint"):][:120])
+    click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
+    h = html_of(c)
+    check("돌린 기계는 1초 기다리지 않고 바로 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h
+          and js(c, "UI.view.gelatoSpinning") is False)
+    click(c, "DIV", **{"data-act": "schedule-close", "data-schedule-back": "1"})
+    check("배경 클릭으로 닫힘", js(c, "UI.view.gelatoOpen") is False)
+
+    print("\n[현재 일정 시트 — 카드 조작 · 신청 이동]")
+    run(c, "schedule-open")
+    check("톡 눌러 열기", "sheet-back is-open" in html_of(c))
+    run(c, "round-age", **{"data-id": "r-1"})
+    check("시트 안 나이 보기 토글", "age-panel" in html_of(c) and "99년생" in html_of(c))
+    run(c, "round-age", **{"data-id": "r-1"})
+    run(c, "reload")
+    check("시트 열린 채 다시 그려도 닫히지 않는다", js(c, "UI.view.gelatoOpen") is True
+          and "sheet-back is-open" in html_of(c))
+    check("다시 그려도 여는 애니메이션은 반복되지 않음", js(c, "UI.view.gelatoOpening") is False)
+    run(c, "wait-open", **{"data-id": "r-1"})
+    check("시트 위로 대기 신청 모달", "대기 신청" in modal_html(c) and 'data-field="waitName"' in modal_html(c))
+    run(c, "wait-close")
+    run(c, "round-open", **{"data-id": "r-1"})
+    check("시트 위로 신청 확인 모달", "신청서로 이동할까요?" in modal_html(c))
+    run(c, "apply-confirm-cancel")
+    check("모달만 닫히고 시트는 유지", "sheet-back is-open" in html_of(c) and "신청서로 이동할까요?" not in html_of(c))
+    run(c, "intro-apply", **{"data-id": "r-1"})
+    h = html_of(c)
+    check("이 일정 신청하기 → 신청 화면", js(c, "UI.view.mode") == "apply" and "신청서 작성" in h, h[:200])
+    check("이동하며 시트가 닫힌다", js(c, "UI.view.gelatoOpen") is False)
+    run(c, "mode", **{"data-mode": "intro"})
+    h = html_of(c)
+    check("소개로 돌아오면 시트는 닫혀 있다", "sheet-back is-open" not in h and js(c, "UI.view.gelatoTurned") is True)
+    run(c, "schedule-open")
+    run(c, "schedule-apply")
+    check("시트 하단 '지금 누멜티 신청하기' → 신청 화면", js(c, "UI.view.mode") == "apply"
+          and "신청서 작성" in html_of(c))
+    run(c, "mode", **{"data-mode": "intro"})
+
     print("\n[탭 이동]")
     for mode, label in [("apply", "신청"), ("vote", "투표·매칭"), ("intro", "소개")]:
         run(c, "mode", **{"data-mode": mode})
@@ -295,7 +389,7 @@ def main():
     c.eval("__mock.setMissingRpc('get_round_age_stats', true);")
     run(c, "reload")
     h = html_of(c)
-    check("사이트는 그대로 뜬다", "다가오는 일정" in h and "1월 10일 서울대입구 4:4" in h, h[:200])
+    check("사이트는 그대로 뜬다", "현재 일정" in h and "1월 10일 서울대입구 4:4" in h, h[:200])
     check("빈 상태 안내", h.count("아직 확정된 참가자가 없어요") == 2, h.count("아직 확정된 참가자가 없어요"))
     check("빈 나이 데이터", js(c, "UI.view.ageStats") == [])
     c.eval("__mock.setMissingRpc('get_round_age_stats', false);")
@@ -352,7 +446,7 @@ def main():
     check("1단계에서는 이전 비활성", 'data-act="apply-prev" disabled' in h, h[h.find("step-nav"):][:200])
     check("이름·전화번호 입력칸", 'data-field="phone"' in h and "하이픈 없이 숫자만" in h)
     run(c, "apply-home")
-    check("홈으로 → 소개 탭", "다가오는 일정" in html_of(c), html_of(c)[:200])
+    check("홈으로 → 소개 탭", "현재 일정" in html_of(c), html_of(c)[:200])
     run(c, "mode", **{"data-mode": "apply"})
     check("돌아오면 스텝 유지", "STEP 1" in html_of(c))
 
@@ -837,7 +931,7 @@ def main():
     print("\n[로그아웃 · 새로고침 · 오프라인]")
     run(c, "admin-logout")
     h = html_of(c)
-    check("로그아웃 후 소개", "다가오는 일정" in h)
+    check("로그아웃 후 소개", "현재 일정" in h)
     check("로그아웃 후 운영자 탭 없음", [t[1] for t in nav_items(c)] == ["소개", "신청", "투표·매칭"], nav_items(c))
     check("세션 비움", c.eval("sessionStorage.getItem('numelti_admin_v1')") is None)
 
@@ -846,7 +940,7 @@ def main():
     check("네트워크 실패 안내", "인터넷 연결" in html_of(c), html_of(c)[:250])
     c.eval("__mock.setFailMode(null);")
     run(c, "reload")
-    check("복구 후 다시 렌더", "다가오는 일정" in html_of(c))
+    check("복구 후 다시 렌더", "현재 일정" in html_of(c))
 
     print("\n[대기 신청 — 정원이 찬 다가오는 회차에만 나온다]")
     c.eval("__mock.resetClock(); __mock.setNow(new Date(2026,11,14,10,0).getTime());"
@@ -1048,7 +1142,7 @@ def main():
     card1 = card_html(c, "r-1")
     check("집계 RPC 가 없으면 대기 버튼 없음", "대기 신청하기" not in h, h[:200])
     check("예전처럼 일반 신청 버튼", "이 일정 신청하기" in card1, card1[-300:])
-    check("사이트는 그대로 뜬다", "다가오는 일정" in h)
+    check("사이트는 그대로 뜬다", "현재 일정" in h)
     c.eval("__mock.setMissingRpc('get_round_waitlist_counts', false);")
     run(c, "reload")
     check("SQL 실행 후 대기 버튼 복귀", "대기 신청하기" in card_html(c, "r-1"))
