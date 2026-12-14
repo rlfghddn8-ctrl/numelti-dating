@@ -351,6 +351,12 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
   padding: 12px 14px; font-size: 14.5px; outline: none; transition: .15s;
 }
 .field textarea { min-height: 88px; resize: vertical; line-height: 1.6; }
+/* iOS Safari 는 입력칸 글자가 16px 보다 작으면 포커스할 때 화면을 제멋대로 확대한다 — 모바일에서는 16px 로 올린다 */
+@media (max-width: 820px) {
+  .field input, .field select, .field textarea,
+  .login-card input, .memo textarea,
+  table.tbl select, .slot select { font-size: 16px; }
+}
 .field input:focus, .field select:focus, .field textarea:focus {
   border-color: var(--caramel); box-shadow: 0 0 0 3px #F4E9DE;
 }
