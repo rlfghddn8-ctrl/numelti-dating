@@ -385,7 +385,7 @@ def main():
           h[h.find("성별"):][:300])
     check("출생연도 입력", 'data-field="birthYear"' in h and "1986~2007년생만 신청할 수 있어요" in h, h[:800])
     check("인스타 팔로우 카드", "누멜티 인스타그램 팔로우는 필수예요" in h)
-    check("인스타 링크 새 탭", 'href="https://www.instagram.com/numelti_official/" target="_blank"' in h,
+    check("인스타 링크 새 탭", 'href="https://www.instagram.com/numelty_official/" target="_blank"' in h,
           h[h.find("인스타그램 열기") - 200:][:300])
     run(c, "apply-next")
     check("성별 없으면 막힘", "성별을 선택해 주세요" in html_of(c), html_of(c)[:300])
