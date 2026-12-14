@@ -9,6 +9,20 @@ var UI = (function () {
   var ENTRY_KEY = 'numelti_entry_v1';
   var NOTICE_KEY = 'numelti_notice_v1';
 
+  /* ---------- 5단계 신청서 초기값 ---------- */
+  function newApply() {
+    return {
+      name: '', phone: '', phoneVerified: false,
+      gender: '', birthYear: '', instaFollow: false,
+      roundId: '', timeAck: false,
+      height: '', mbti: '', region: '', job: '', avoidNote: '', allergies: '', channel: '인스타',
+      ideal: '', whyApply: '',
+      privacy: false, refund: false, media: false
+    };
+  }
+  function emptyPhoto() { return { url: '', thumb: '', uploading: false, error: '', fallback: false }; }
+  function newPhotos() { return { full: emptyPhoto(), face: emptyPhoto(), express: emptyPhoto() }; }
+
   var view = {
     mode: 'intro',
     tab: '44',
@@ -16,13 +30,15 @@ var UI = (function () {
     rounds: [], seats: {}, ageStats: [], ageOpen: {},
     applyConfirm: null, applyNoticeAck: false,
 
-    form: { gender: '', avoidNote: '', media: false, privacy: false, refund: false, roundId: '', channel: '인스타', mbti: '' },
-    formError: '', submitting: false, submitted: null,
-
+    /* 5단계 신청서 상태 */
+    apply: newApply(), photo: newPhotos(), applyStep: 1, applyError: '',
+    modal: null, photoView: null,
+    sms: { sent: false, left: 0, code: '', error: '', sending: false, confirming: false },
+    submitting: false, submitted: null,
     adminEmail: '', adminPw: '', adminError: '', adminBusy: false,
     adminRounds: [], adminRoundId: null, adminTab: 'rounds',
     adminApps: [], adminVotes: [], adminInterests: [],
-    adminNewRound: false, roundForm: {}, roundError: '',
+    roundForm: {}, roundError: '', roundFormMode: 'create', roundFormOpen: false,
 
     joinCode: '', entryRoundId: '', entryName: '', entryPhone: '',
     entryError: '', entryLoading: false, entry: null,
@@ -93,13 +109,7 @@ var UI = (function () {
     for (var i = 0; i < view.adminApps.length; i++) if (view.adminApps[i].id === id) return view.adminApps[i];
     return null;
   }
-  function firstRoundOf(type) {
-    for (var i = 0; i < view.rounds.length; i++) {
-      if (view.rounds[i].type === type && view.rounds[i].status !== 'closed') return view.rounds[i];
-    }
-    return null;
-  }
-  function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 0 }; }
+function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 0 }; }
   /* 일정 카드의 '참가자 나이 보기' — 성별 · 출생연도별 확정 인원 */
   function ageStatsOf(roundId, gender) {
     return Core.ageStatsFor(view.ageStats, roundId, gender, new Date());
@@ -476,7 +486,7 @@ var UI = (function () {
   }
 
   /* ============================================================
-     신청
+     신청 — 5단계 스텝 폼
      ============================================================ */
   function applyView() {
     var html = '<div class="wrap">' +
@@ -489,35 +499,243 @@ var UI = (function () {
         '<button class="' + (view.tab === '44' ? 'on' : '') + '" data-act="tab" data-tab="44">4:4 일반 소개팅</button>' +
         '<button class="' + (view.tab === '11' ? 'on' : '') + '" data-act="tab" data-tab="11">1:1 촬영 콘텐츠<br><span style="font-size:11px;font-weight:500;opacity:0.9">(무료)</span></button>' +
         '</div>';
-      /* 신청서 전에 '참가 안내'를 먼저 보여 주고 [확인했습니다] 뒤에 입력 폼 */
-      html += view.applyNoticeAck ? applyForm(view.tab) : noticeCard(view.tab);
+      /* 참가 안내 → [확인했습니다] → 5단계 스텝 폼 */
+      html += view.applyNoticeAck ? wizard(view.tab) : noticeCard(view.tab);
     }
     html += foot() + '</div>';
     return html;
   }
-  function roundOptions(type, selected) {
-    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type === type; });
-    if (!rounds.length) return '<option value="">모집 중인 회차가 없어요</option>';
-    return rounds.map(function (r) {
-      var label = Core.util.dateLabel(r.date) + ' ' + r.time + ' · ' +
-        (r.type === '11' ? '촬영' : '4:4') + ' · ' + (Core.STATUS_LABEL[r.status] || r.status);
-      var sel = (selected === r.id || (!selected && rounds[0].id === r.id)) ? ' selected' : '';
-      return '<option value="' + esc(r.id) + '"' + sel + '>' + esc(label) + '</option>';
-    }).join('');
+
+  function applyData() {
+    var d = {};
+    Object.keys(view.apply).forEach(function (k) { d[k] = view.apply[k]; });
+    d.photos = photoUrlMap();
+    return d;
   }
-  function birthYearOptions(selected) {
-    var range = Core.util.birthYearRange();
-    var out = '<option value="">출생연도 선택</option>';
-    for (var y = range.max; y >= range.min; y--) {
-      out += '<option value="' + y + '"' + (Number(selected) === y ? ' selected' : '') + '>' + y + '년생</option>';
-    }
+  function photoUrlMap() {
+    var p = view.photo || {};
+    var out = {};
+    Photo.keys().forEach(function (k) { out[k] = (p[k] && p[k].url) ? p[k].url : ''; });
     return out;
   }
-  function birthYearHint(selected) {
+  function roundById(id) { return roundOf(id); }
+
+  /* ---------- 상단 진행 바 · 이전/다음 ---------- */
+  function wizard(type) {
+    var step = view.applyStep || 1;
+    if (step < 1) step = 1;
+    if (step > 5) step = 5;
+    var pct = Math.round(step / 5 * 100);
+    var labels = Core.APPLY_STEPS.map(function (s) {
+      return '<span class="step-label' + (s.n === step ? ' on' : '') + (s.n < step ? ' done' : '') + '">' +
+        '<i>' + (s.n < step ? '✓' : s.n) + '</i>' + esc(s.title) + '</span>';
+    }).join('');
+    return '<div class="steps">' +
+      '<div class="steps-top">' +
+      '<button type="button" class="steps-home" data-act="apply-home">← 홈으로</button>' +
+      '<span class="steps-count"><b>' + step + '</b>/5</span>' +
+      '</div>' +
+      '<div class="steps-bar"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="steps-labels">' + labels + '</div>' +
+      '</div>' +
+      (view.applyError ? '<div class="form-error">' + esc(view.applyError) + '</div>' : '') +
+      '<div class="card step-card">' + stepBody(step, type) + '</div>' +
+      stepNav(step);
+  }
+  function stepNav(step) {
+    var first = step <= 1;
+    var submit = step >= 5;
+    return '<div class="step-nav">' +
+      '<button type="button" class="btn ghost" data-act="apply-prev"' + (first ? ' disabled' : '') + '>이전</button>' +
+      '<button type="button" class="btn primary grow" data-act="apply-next"' + (view.submitting ? ' disabled' : '') + '>' +
+      (submit ? (view.submitting ? '접수 중…' : '신청서 제출하기') : '다음') + '</button>' +
+      '</div>';
+  }
+  function stepHead(step, title, sub) {
+    return '<div class="step-head"><div class="step-kicker">STEP ' + step + '</div>' +
+      '<h2 class="step-title">' + esc(title) + '</h2>' +
+      '<p class="step-sub">' + esc(sub) + '</p></div>';
+  }
+  function stepBody(step, type) {
+    if (step === 2) return step2Body();
+    if (step === 3) return step3Body(type);
+    if (step === 4) return step4Body();
+    if (step === 5) return step5Body(type);
+    return step1Body();
+  }
+
+  /* ---------- STEP 1: 이름 · 전화번호 · SMS 인증 ---------- */
+  function step1Body() {
+    var a = view.apply;
+    var verified = !!a.phoneVerified;
+    return stepHead(1, '이름과 전화번호를 알려주세요', '본인 확인을 위해 문자 인증을 한 번 진행해요.') +
+      '<div class="form-grid mt16">' +
+      field('이름', '<input type="text" data-field="name" value="' + esc(a.name || '') + '" placeholder="홍길동" autocomplete="name">', true, true) +
+      field('전화번호', '<input type="tel" data-field="phone" value="' + esc(a.phone || '') + '" placeholder="01012345678" inputmode="numeric" maxlength="13" autocomplete="tel"' + (verified ? ' readonly' : '') + '>' +
+        '<span class="hint">' + (verified ? '인증된 번호예요' : '하이픈 없이 숫자만 입력해 주세요') + '</span>', true, true) +
+      '</div>' +
+      (verified
+        ? '<div class="verify-badge">✓ 전화번호 인증이 완료되었습니다.</div>' +
+          '<div class="mt12 center"><button type="button" class="btn quiet sm" data-act="phone-reset">번호 변경</button></div>'
+        : '<div class="verify-note">‘다음’을 누르면 입력하신 번호를 한 번 더 확인하고, 문자로 인증번호를 보내드려요.</div>');
+  }
+
+  /* ---------- STEP 2: 성별 · 출생연도 · 인스타 팔로우 ---------- */
+  function step2Body() {
+    var a = view.apply;
     var range = Core.util.birthYearRange();
-    var tail = String(range.max).slice(-2) + '년생 ~ ' + String(range.min).slice(-2) + '년생';
-    var age = selected ? Core.util.ageFromBirthYear(selected) : null;
-    return (age ? '한국 나이 ' + age + '살로 접수돼요 · ' : '') + tail;
+    var by = Number(a.birthYear);
+    var out = by && (by < range.min || by > range.max);
+    var hint = !by
+      ? range.min + '~' + range.max + '년생만 신청할 수 있어요'
+      : (out ? range.min + '~' + range.max + '년생만 신청할 수 있어요'
+        : '한국 나이 ' + Core.util.ageFromBirthYear(by) + '살로 접수돼요');
+    return stepHead(2, '성별과 출생연도를 알려주세요', '회차별 성비와 나이대를 맞추는 데 사용해요.') +
+      '<div class="field mt16"><span class="lbl">성별 <b>*</b></span><div class="seg-2">' +
+      '<button type="button" class="' + (a.gender === 'F' ? 'on' : '') + '" data-act="gender" data-val="F">여자</button>' +
+      '<button type="button" class="' + (a.gender === 'M' ? 'on' : '') + '" data-act="gender" data-val="M">남자</button>' +
+      '</div></div>' +
+      '<div class="form-grid mt16">' +
+      field('출생연도', '<input type="text" data-field="birthYear" value="' + esc(a.birthYear || '') + '" inputmode="numeric" maxlength="4" placeholder="1999">' +
+        '<span class="hint' + (out ? ' bad' : '') + '">' + esc(hint) + '</span>', true, true) +
+      '</div>' +
+      instaCard(a);
+  }
+  function instaCard(a) {
+    var url = 'https://www.instagram.com/numelti_official/';
+    try { if (typeof window !== 'undefined' && window.NUMELTI_INSTA_URL) url = String(window.NUMELTI_INSTA_URL); } catch (e) {}
+    return '<div class="insta-card' + (a.instaFollow ? ' done' : '') + '">' +
+      '<div class="insta-ico" aria-hidden="true">📸</div>' +
+      '<div class="insta-body"><b>누멜티 인스타그램 팔로우는 필수예요</b>' +
+      '<p>일정과 매칭 소식은 인스타그램에서 가장 먼저 알려드려요. 팔로우한 뒤 아래 버튼을 눌러 주세요.</p>' +
+      '<a class="btn ghost sm" href="' + esc(url) + '" target="_blank" rel="noopener">인스타그램 열기</a></div>' +
+      '<button type="button" class="follow-toggle' + (a.instaFollow ? ' on' : '') + '" data-act="insta-follow" aria-pressed="' + (a.instaFollow ? 'true' : 'false') + '">' +
+      (a.instaFollow ? '✓ 팔로우 완료했습니다' : '팔로우 완료했습니다') + '</button></div>';
+  }
+
+  /* ---------- STEP 3: 참가 가능한 날짜 ---------- */
+  function step3Body(type) {
+    var a = view.apply;
+    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type === type; });
+    var html = stepHead(3, '참가 가능한 날짜를 선택해주세요',
+      type === '11' ? '1:1 촬영은 회차별로 한 분씩 진행해요.' : '한 회차에 남자 4명 · 여자 4명이 모여 2시간 동안 진행해요.');
+    if (!rounds.length) {
+      return html + '<div class="card mt16 center muted">지금은 모집 중인 일정이 없어요. 다음 회차를 기다려 주세요.</div>';
+    }
+    if (!Number(a.birthYear)) {
+      html += '<div class="form-note mt12">출생연도를 먼저 선택하면 회차별 참가 가능 여부를 확인해 드려요.</div>';
+    }
+    rounds.forEach(function (r) { html += pickCard(r, a); });
+    return html;
+  }
+  function pickCard(r, a) {
+    var fit = Core.roundAcceptsBirthYear(r, a.birthYear);
+    var on = a.roundId === r.id;
+    var is11 = r.type === '11';
+    var s = seatsFor(r);
+    var cap = is11 ? 1 : 4;
+    var limit = Core.roundAgeLimitLabel(r);
+    var body = '';
+    if (is11) {
+      body = '<p class="tiny muted mt12">촬영 40~60분 · 참가비 무료 · 편집본 누멜티 채널 업로드</p>';
+    } else {
+      body = '<div class="seats">' +
+        seatBar('여자', Math.max(0, cap - s.F), s.F, cap) +
+        seatBar('남자', Math.max(0, cap - s.M), s.M, cap) +
+        '</div>' + ageBlock(r);
+    }
+    return '<div class="pick-card' + (on ? ' on' : '') + (fit.ok ? '' : ' off') + '"' +
+      (fit.ok ? ' data-act="round-pick" data-id="' + esc(r.id) + '"' : '') + '>' +
+      '<div class="rc-top"><div><div class="rc-title">' + esc(Core.util.dateLabel(r.date)) + ' ' +
+      (is11 ? '1:1 촬영' : '4:4 소개팅') + '</div>' +
+      '<div class="rc-when">🕑 ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
+      (on ? '<span class="pick-badge on">✓ 선택됨</span>'
+        : (fit.ok ? '' : '<span class="pick-badge off">선택 불가</span>')) + '</div>' +
+      (limit ? '<p class="tiny muted mt8">참가 가능 출생연도 · <b>' + esc(limit) + '</b></p>' : '') +
+      body +
+      (fit.ok
+        ? '<button type="button" class="rc-btn' + (on ? ' on' : '') + '" data-act="round-pick" data-id="' + esc(r.id) + '">' +
+          (on ? '이 일정으로 선택됨' : '이 일정으로 신청하기') + '</button>'
+        : '<p class="off-note">' + esc(fit.reason) + (limit ? ' (' + esc(limit) + ')' : '') + '</p>') +
+      '</div>';
+  }
+
+  /* ---------- STEP 4: 프로필 ---------- */
+  function step4Body() {
+    var a = view.apply;
+    return stepHead(4, '프로필을 알려주세요', '매칭과 대화 소재로만 사용돼요.') +
+      '<div class="form-grid mt16">' +
+      field('키 (cm)', '<input type="number" data-field="height" value="' + esc(a.height || '') + '" placeholder="165" min="' + Core.HEIGHT_MIN + '" max="' + Core.HEIGHT_MAX + '" inputmode="numeric">' +
+        '<span class="hint">' + Core.HEIGHT_MIN + ' ~ ' + Core.HEIGHT_MAX + 'cm 사이로 입력해 주세요</span>', true) +
+      field('거주 지역', '<input type="text" data-field="region" value="' + esc(a.region || '') + '" placeholder="관악구 봉천동">') +
+      '</div>' +
+      '<div class="field mt16"><span class="lbl">MBTI <b>*</b></span><div class="mbti-grid">' +
+      Core.MBTI_TYPES.map(function (t) {
+        return '<button type="button" class="mbti-opt' + (a.mbti === t ? ' on' : '') + '" data-act="mbti" data-val="' + t + '">' + t + '</button>';
+      }).join('') + '</div></div>' +
+      '<div class="form-grid mt16">' +
+      field('직업 / 하는 일', '<input type="text" data-field="job" value="' + esc(a.job || '') + '" placeholder="회사원">') +
+      field('못 먹는 음식 · 알레르기', '<input type="text" data-field="allergies" value="' + esc(a.allergies || '') + '" placeholder="없음">') +
+      field('피하고 싶은 지인 · 회사 · 학교 (선택)', '<input type="text" data-field="avoidNote" value="' + esc(a.avoidNote || '') + '" placeholder="같은 일정이 되면 안 되는 사람">', false, true) +
+      '<label class="field"><span class="lbl">어디서 보고 신청했어요?</span><select data-field="channel">' +
+      ['인스타', '스레드', '지인 추천', '유튜브', '기타'].map(function (c) {
+        return '<option' + (a.channel === c ? ' selected' : '') + '>' + c + '</option>';
+      }).join('') + '</select></label>' +
+      '</div>';
+  }
+
+  /* ---------- STEP 5: 본인 사진 3장 · 이상형 · 동의 ---------- */
+  function step5Body(type) {
+    var a = view.apply;
+    var is11 = type === '11';
+    var photos = view.photo || {};
+    var idealLen = Core.idealLength(a.ideal);
+    return stepHead(5, '본인 사진과 마지막 소개를 남겨주세요', '사진은 본인 확인과 매칭에만 쓰고, 상대에게는 번호로만 소개돼요.') +
+      '<div class="section-title">본인 사진 3장 <b style="color:var(--caramel)">*</b></div>' +
+      '<div class="photo-grid">' + Photo.SLOTS.map(function (s) {
+        return photoSlot(s, photos[s.key] || {});
+      }).join('') + '</div>' +
+      photoNote(photos) +
+      '<div class="divider"></div>' +
+      '<div class="field"><span class="lbl">한 줄 이상형 <b>*</b> <span class="tiny muted" style="font-weight:600">5자 이상 25자 이하</span></span>' +
+      '<input type="text" data-field="ideal" value="' + esc(a.ideal || '') + '" maxlength="25" placeholder="대화가 잘 통하는 다정한 사람">' +
+      '<span class="hint"><span data-ideal-count>' + idealLen + '</span>/' + Core.IDEAL_MAX + '</span></div>' +
+      '<div class="field mt16"><span class="lbl">누멜티 소개팅을 선택한 이유</span>' +
+      '<textarea data-field="whyApply" placeholder="어떤 점이 좋아서 신청했는지 적어주세요.">' + esc(a.whyApply || '') + '</textarea></div>' +
+      '<div class="divider"></div>' +
+      '<div style="display:grid;gap:11px">' +
+      (is11 ? '<label class="check"><input type="checkbox" data-field="media" ' + (a.media ? 'checked' : '') + '>' +
+        '<span><b>초상권 · 2차 편집 · 누멜티 제품 노출에 동의합니다</b><br>촬영본은 릴스·유튜브 등에 2차 편집되어 올라갈 수 있어요.</span></label>' : '') +
+      (!is11 ? '<label class="check"><input type="checkbox" data-field="refund" ' + (a.refund ? 'checked' : '') + '>' +
+        '<span><b>참가비 및 환불 규정에 동의합니다</b><br>3일 전까지 100% 환불 · 2일 전부터 환불 불가 · 당일 취소·노쇼 환불 불가 · 성비 미달 시 전액 환불</span></label>' : '') +
+      '<label class="check"><input type="checkbox" data-field="privacy" ' + (a.privacy ? 'checked' : '') + '>' +
+      '<span><b>개인정보 수집·이용에 동의합니다</b><br>이름, 성별, 나이, 휴대폰 번호, 지역, 직업, 본인 사진 / 행사 진행·참가자 확인·매칭 중개 / 종료 후 30일 이내 파기.' +
+      (!is11 ? ' <b>매칭 실패 시 나를 선택한 상대의 번호를 2차 확인 후 공개할 수 있습니다.</b>' : '') + '</span></label>' +
+      '</div>' +
+      '<p class="tiny muted center mt12">' + (is11
+        ? '촬영 일정은 확정 후 개별 안내드려요.'
+        : '신청 후 참가비 ' + money(30000) + '을 입금하면 확정됩니다.') + '</p>';
+  }
+  function photoSlot(slot, st) {
+    var inner;
+    if (st.uploading) inner = '<div class="ph-loading">올리는 중…</div>';
+    else if (st.thumb) inner = '<img src="' + esc(st.thumb) + '" alt="' + esc(slot.label) + '">';
+    else inner = '<div class="ph-empty"><span class="ph-plus" aria-hidden="true">＋</span><span>' + esc(slot.short || '사진 선택') + '</span></div>';
+    return '<div class="photo-slot' + (st.thumb ? ' done' : '') + (st.error ? ' bad' : '') + '">' +
+      '<label class="ph-pick">' + inner +
+      '<input type="file" accept="image/*" data-act="photo-pick" data-slot="' + esc(slot.key) + '"></label>' +
+      '<div class="ph-cap">' + esc(slot.label) + '</div>' +
+      (st.error ? '<div class="ph-err">' + esc(st.error) + '</div>' : '') +
+      (st.thumb && st.fallback ? '<div class="ph-warn">저장소 미설정 · 임시 저장으로 접수돼요</div>' : '') +
+      (st.thumb ? '<button type="button" class="ph-del" data-act="photo-clear" data-slot="' + esc(slot.key) + '" title="사진 지우기">×</button>' : '') +
+      '</div>';
+  }
+  function photoNote(photos) {
+    var done = Photo.keys().filter(function (k) { return photos[k] && photos[k].url; }).length;
+    var fallback = Photo.keys().filter(function (k) { return photos[k] && photos[k].fallback; }).length;
+    return '<p class="tiny muted mt8">' + done + '/3장 올림' +
+      (fallback ? ' · 저장소가 아직 없어 임시(DataURL)로 접수돼요' : '') + '</p>' +
+      '<p class="tiny muted mt8">정면 얼굴이 잘 보이는 사진으로 3장을 골라 주세요. 눈·코·입이 가려진 사진은 반려될 수 있어요.</p>';
   }
 
   /* ---------- 참가 안내(신청서 전 게이트) ---------- */
@@ -551,60 +769,6 @@ var UI = (function () {
     return '<div class="ni-row"><span>' + esc(label) + '</span><b>' + esc(value) + '</b></div>';
   }
 
-  function applyForm(type) {
-    var is11 = type === '11';
-    var f = view.form;
-    var disabled = view.submitting ? ' disabled' : '';
-    var html = '<form class="card" onsubmit="return false">' +
-      '<div class="card-title">' + (is11 ? '🎬 1:1 촬영 콘텐츠 신청' : '💌 4:4 소개팅 신청') + '</div>' +
-      '<p class="card-sub">' + (is11
-        ? '서울대입구 스튜디오에서 40~60분, 인터뷰 형식으로 촬영해요. 편집본은 누멜티 채널에 올라갑니다.'
-        : '아래 내용은 매칭과 현장 진행에만 사용돼요. 자기소개는 상대에게 번호와 함께 소개됩니다.') + '</p>' +
-      (view.formError ? '<div class="form-error mt16">' + esc(view.formError) + '</div>' : '') +
-      '<div class="form-grid mt16">' +
-      field('이름', '<input type="text" data-field="name" value="' + esc(f.name || '') + '" placeholder="" autocomplete="name">', true) +
-      '<div class="field half-m"><span class="lbl">성별 <b>*</b></span><div class="seg-2">' +
-      '<button type="button" class="' + (f.gender === 'M' ? 'on' : '') + '" data-act="gender" data-val="M">남자</button>' +
-      '<button type="button" class="' + (f.gender === 'F' ? 'on' : '') + '" data-act="gender" data-val="F">여자</button>' +
-      '</div></div>' +
-      field('출생연도', '<select data-field="birthYear">' + birthYearOptions(f.birthYear) + '</select>' +
-        '<span class="hint">' + esc(birthYearHint(f.birthYear)) + '</span>', true) +
-      field('휴대폰 번호', '<input type="tel" data-field="phone" value="' + esc(f.phone || '') + '" placeholder="" autocomplete="tel">', true) +
-      field('거주 지역', '<input type="text" data-field="region" value="' + esc(f.region || '') + '" placeholder="">') +
-      field('직업 / 하는 일', '<input type="text" data-field="job" value="' + esc(f.job || '') + '" placeholder="">') +
-      '<label class="field"><span class="lbl">MBTI <span class="tiny muted" style="font-weight:600">선택</span></span><select data-field="mbti">' +
-      '<option value=""' + (f.mbti ? '' : ' selected') + '>선택 안 함</option>' +
-      Core.MBTI_TYPES.map(function (t) {
-        return '<option' + (f.mbti === t ? ' selected' : '') + '>' + t + '</option>';
-      }).join('') + '</select></label>' +
-      '<label class="field full"><span class="lbl">신청 회차 <b>*</b></span><select data-field="roundId">' +
-      roundOptions(type, f.roundId) + '</select></label>' +
-      field('자기소개 한 줄', '<input type="text" data-field="intro" value="' + esc(f.intro || '') + '" placeholder="">', true, true) +
-      field('취미 / 관심사', '<input type="text" data-field="hobbies" value="' + esc(f.hobbies || '') + '" placeholder="">', false, true) +
-      field('이상형 한 줄', '<input type="text" data-field="ideal" value="' + esc(f.ideal || '') + '" placeholder="">', false, true) +
-      field('못 먹는 음식 · 알레르기', '<input type="text" data-field="allergies" value="' + esc(f.allergies || '') + '" placeholder="">', false) +
-      field('피하고 싶은 지인 · 회사 · 학교 (선택)', '<input type="text" data-field="avoidNote" value="' + esc(f.avoidNote || '') + '" placeholder="">', false, true) +
-      '<label class="field"><span class="lbl">어디서 보고 신청했어요?</span><select data-field="channel">' +
-      ['인스타', '스레드', '지인 추천', '유튜브', '기타'].map(function (c) {
-        return '<option' + (f.channel === c ? ' selected' : '') + '>' + c + '</option>';
-      }).join('') + '</select></label>' +
-      '</div>' +
-      '<div class="divider"></div>' +
-      '<div style="display:grid;gap:11px">' +
-      (is11 ? '<label class="check"><input type="checkbox" data-field="media" ' + (f.media ? 'checked' : '') + '>' +
-        '<span><b>초상권 · 2차 편집 · 누멜티 제품 노출에 동의합니다</b><br>촬영본은 릴스·유튜브 등에 2차 편집되어 올라갈 수 있어요.</span></label>' : '') +
-      (!is11 ? '<label class="check"><input type="checkbox" data-field="refund" ' + (f.refund ? 'checked' : '') + '>' +
-        '<span><b>참가비 및 환불 규정에 동의합니다</b><br>3일 전까지 100% 환불 · 2일 전부터 환불 불가 · 당일 취소·노쇼 환불 불가 · 성비 미달 시 전액 환불</span></label>' : '') +
-      '<label class="check"><input type="checkbox" data-field="privacy" ' + (f.privacy ? 'checked' : '') + '>' +
-      '<span><b>개인정보 수집·이용에 동의합니다</b><br>이름, 성별, 나이, 휴대폰 번호, 지역, 직업 / 행사 진행·참가자 확인·매칭 중개 / 종료 후 30일 이내 파기.' +
-      (!is11 ? ' <b>매칭 실패 시 나를 선택한 상대의 번호를 2차 확인 후 공개할 수 있습니다.</b>' : '') + '</span></label>' +
-      '</div>' +
-      '<button type="button" class="btn primary block mt24" data-act="apply-submit"' + disabled + '>' +
-      (view.submitting ? '접수 중…' : (is11 ? '촬영 콘텐츠 신청하기' : '4:4 소개팅 신청하기')) + '</button>' +
-      '<p class="tiny muted center mt12">' + (is11 ? '촬영 일정은 확정 후 개별 안내드려요.' : '신청 후 참가비 ' + money(30000) + '을 입금하면 확정됩니다.') + '</p>' +
-      '</form>';
-    return html;
-  }
   function field(label, input, required, full) {
     return '<label class="field' + (full ? ' full' : '') + '"><span class="lbl">' + label +
       (required ? ' <b>*</b>' : '') + '</span>' + input + '</label>';
@@ -639,7 +803,12 @@ var UI = (function () {
       '<div class="divider"></div>' +
       '<div class="kv"><span>회차</span><b>' + (round ? esc(Core.util.dateLabel(round.date) + ' ' + round.time) : '-') + '</b></div>' +
       '<div class="kv"><span>장소</span><b>' + (round ? esc(round.place) : '-') + '</b></div>' +
-      '<div class="kv"><span>연락처</span><b>' + esc(app.phone) + '</b></div>' +
+      '<div class="kv"><span>연락처</span><b>' + esc(Core.util.formatPhone(app.phone) || app.phone) + '</b></div>' +
+      (app.phoneVerified ? '<div class="kv"><span>전화 인증</span><b>✓ 인증 완료</b></div>' : '') +
+      (app.height ? '<div class="kv"><span>키</span><b>' + esc(app.height) + 'cm</b></div>' : '') +
+      (app.mbti ? '<div class="kv"><span>MBTI</span><b>' + esc(app.mbti) + '</b></div>' : '') +
+      (app.ideal ? '<div class="kv"><span>한 줄 이상형</span><b>' + esc(app.ideal) + '</b></div>' : '') +
+      (app.photoUrls && app.photoUrls.length ? '<div class="kv"><span>본인 사진</span><b>' + app.photoUrls.length + '장 접수</b></div>' : '') +
       '<div class="kv"><span>상태</span><b>입금 확인 대기</b></div>' +
       (is11 ? '<div class="kv"><span>촬영 동의</span><b>' + (app.consentMedia ? '완료' : '미완료') + '</b></div>' : '') +
       bankBox(round ? round.fee : (is11 ? 0 : 30000), app.name, is11) +
@@ -665,7 +834,7 @@ var UI = (function () {
     if (!view.adminRounds.length) {
       return '<div class="wrap wide"><div class="card center">아직 만들어진 회차가 없습니다. 첫 회차를 만들어 주세요.' +
         '<div class="mt16"><button class="btn" data-act="admin-newround">새 회차 만들기</button></div></div>' +
-        (view.adminNewRound ? '<div class="mt16">' + newRoundCard() + '</div>' : '') + '</div>';
+        (view.roundFormOpen ? '<div class="mt16">' + roundFormCard() + '</div>' : '') + '</div>';
     }
     var round = adminRoundOf(view.adminRoundId) || view.adminRounds[0];
     view.adminRoundId = round.id;
@@ -775,16 +944,20 @@ var UI = (function () {
       '<div class="kv"><span>날짜</span><b>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</b></div>' +
       '<div class="kv"><span>장소</span><b>' + esc(round.place) + '</b></div>' +
       '<div class="kv"><span>참가비</span><b>' + money(round.fee) + ' (전액 선입금)</b></div>' +
+      '<div class="kv"><span>참가 가능 출생연도</span><b>' + esc(Core.roundAgeLimitLabel(round) || '제한 없음 (전체)') + '</b></div>' +
       '<div class="kv"><span>공통 입장 코드</span><b>' + esc(round.joinCode) + '</b></div>' +
       (round.note ? '<div class="kv"><span>메모</span><b>' + esc(round.note) + '</b></div>' : '') +
-      '<div class="row mt16"><button class="btn danger sm" data-act="admin-delround" data-id="' + esc(round.id) + '">회차 삭제</button></div>' +
+      '<div class="row mt16"><button class="btn ghost sm" data-act="admin-editround" data-id="' + esc(round.id) + '">회차 정보 수정</button>' +
+      '<button class="btn danger sm" data-act="admin-delround" data-id="' + esc(round.id) + '">회차 삭제</button></div>' +
       '</div>' +
-      (view.adminNewRound ? newRoundCard() : '');
+      (view.roundFormOpen ? roundFormCard() : '');
   }
-  function newRoundCard() {
+  /* 회차 만들기 / 수정 — 출생연도 제한(min~max) 입력 포함 */
+  function roundFormCard() {
     var f = view.roundForm || {};
+    var edit = view.roundFormMode === 'edit';
     return '<div class="card mt16">' +
-      '<div class="card-title">새 회차 만들기</div>' +
+      '<div class="card-title">' + (edit ? '회차 정보 수정' : '새 회차 만들기') + '</div>' +
       (view.roundError ? '<div class="form-error mt12">' + esc(view.roundError) + '</div>' : '') +
       '<div class="form-grid mt12">' +
       field('회차 이름', '<input type="text" data-field="title" value="' + esc(f.title || '') + '" placeholder="1월 10일 서울대입구 4:4">', true, true) +
@@ -795,10 +968,16 @@ var UI = (function () {
       field('시작 시간', '<input type="time" data-field="time" value="' + esc(f.time || '19:00') + '">') +
       field('종료 시간', '<input type="time" data-field="endTime" value="' + esc(f.endTime || '21:00') + '">') +
       field('장소', '<input type="text" data-field="place" value="' + esc(f.place || '') + '" placeholder="서울대입구역 4번 출구 도보 1분">', false, true) +
-      field('참가비', '<input type="number" data-field="fee" value="' + esc(f.fee || 30000) + '">') +
+      field('참가비', '<input type="number" data-field="fee" value="' + esc(f.fee == null ? 30000 : f.fee) + '">') +
+      '<div class="field"><span class="lbl">최소 출생연도</span>' +
+      '<input type="text" data-field="minBirthYear" value="' + esc(f.minBirthYear == null ? '' : f.minBirthYear) + '" inputmode="numeric" maxlength="4" placeholder="비우면 전체 (예: 1986)"></div>' +
+      '<div class="field"><span class="lbl">최대 출생연도</span>' +
+      '<input type="text" data-field="maxBirthYear" value="' + esc(f.maxBirthYear == null ? '' : f.maxBirthYear) + '" inputmode="numeric" maxlength="4" placeholder="비우면 전체 (예: 2007)"></div>' +
       '</div>' +
-      '<div class="row mt16"><button class="btn primary" data-act="admin-createround">회차 만들기</button>' +
-      '<button class="btn quiet" data-act="admin-newround">닫기</button></div>' +
+      '<p class="tiny muted mt8">출생연도 제한을 비우면 모든 년생이 신청할 수 있어요. 지정하면 범위 밖 신청자는 그 회차를 선택할 수 없어요.</p>' +
+      '<div class="row mt16"><button class="btn primary" data-act="' + (edit ? 'admin-saveround' : 'admin-createround') + '">' +
+      (edit ? '수정 저장' : '회차 만들기') + '</button>' +
+      '<button class="btn quiet" data-act="admin-roundform-close">닫기</button></div>' +
       '</div>';
   }
   function adminApps(round) {
@@ -813,7 +992,7 @@ var UI = (function () {
           return esc(c.requester.name) + ' ↔ ' + esc(c.target.name) + ' (' + esc(c.reason) + ')';
         }).join(', ') + ' — 다른 회차로 이동을 권장해요.</div>' : '') +
       '<div class="table-wrap mt12"><table class="tbl"><thead><tr>' +
-      '<th>입금</th><th>참가자</th><th>연락처</th><th>직업 · 지역</th><th>소개 / 알레르기</th><th>번호</th><th></th>' +
+      '<th>입금</th><th>참가자</th><th>연락처</th><th>본인 사진</th><th>직업 · 지역</th><th>프로필</th><th>번호</th><th></th>' +
       '</tr></thead><tbody>';
     apps.forEach(function (a) {
       var numOptions = '<option value="">미배정</option>';
@@ -826,15 +1005,29 @@ var UI = (function () {
         '<td class="name">' + esc(a.name) + (conflictIds[a.id] ? ' <span class="badge warn" style="font-size:10px;padding:2px 6px">⚠️ 회피충돌</span>' : '') +
         '<span class="sub">' + Core.util.genderLabel(a.gender) + ' · ' + esc(ageText(a)) +
         (a.mbti ? ' · ' + esc(a.mbti) : '') + ' · ' + esc(a.channel) + '</span></td>' +
-        '<td>' + esc(a.phone) + '<span class="sub">뒷4 ' + esc(Core.util.last4(a.phone)) + '</span></td>' +
+        '<td>' + esc(Core.util.formatPhone(a.phone) || a.phone) +
+        '<span class="sub">뒷4 ' + esc(Core.util.last4(a.phone)) + ' · ' +
+        (a.phoneVerified ? '<b style="color:var(--ok)">✓ 인증</b>' : '<span style="color:var(--danger)">미인증</span>') + '</span></td>' +
+        '<td>' + appPhotosCell(a) + '</td>' +
         '<td>' + esc(a.job || '-') + '<span class="sub">' + esc(a.region || '-') + '</span></td>' +
-        '<td>' + esc(a.intro || '-') + '<span class="sub">' + avoidLabel + '알레르기: ' + esc(a.allergies) + '</span></td>' +
+        '<td>' + (a.height ? '<b>' + esc(a.height) + 'cm</b> · ' : '') + (a.mbti ? esc(a.mbti) : 'MBTI -') +
+        '<span class="sub">이상형: ' + esc(a.ideal || '-') + '</span>' +
+        '<span class="sub">이유: ' + esc(a.whyApply || '-') + '</span>' +
+        '<span class="sub">' + avoidLabel + '알레르기: ' + esc(a.allergies) + '</span></td>' +
         '<td><select data-act="admin-assign" data-id="' + esc(a.id) + '">' + numOptions + '</select>' +
         (a.confirmed ? '<span class="sub" style="color:var(--ok)">확정</span>' : '') + '</td>' +
         '<td><button class="btn quiet sm" data-act="admin-delapp" data-id="' + esc(a.id) + '" title="삭제">×</button></td>' +
         '</tr>';
     });
     return html + '</tbody></table></div></div>';
+  }
+  function appPhotosCell(a) {
+    var urls = a.photoUrls || [];
+    if (!urls.length) return '<span class="tiny muted">사진 없음</span>';
+    return '<div class="thumb-row">' + urls.map(function (u, i) {
+      return '<button type="button" class="thumb" data-act="admin-photo" data-id="' + esc(a.id) + '" data-i="' + i + '" title="사진 ' + (i + 1) + '">' +
+        '<img src="' + esc(u) + '" alt="본인 사진 ' + (i + 1) + '"></button>';
+    }).join('') + '</div>';
   }
   function adminPlace(round) {
     var is11 = round.type === '11';
@@ -1381,6 +1574,94 @@ var UI = (function () {
       '</div>';
   }
 
+  /* ---------- 신청 단계 모달 (휴대폰 번호 확인 · SMS 인증 · 일정 시간 확인) ---------- */
+  function applyModals() {
+    if (!view.modal) return '';
+    var kind = view.modal.kind;
+    if (kind === 'phone-confirm') return phoneConfirmModal();
+    if (kind === 'sms') return smsModal();
+    if (kind === 'time') return timeModal();
+    return '';
+  }
+  /* [핸드폰 번호 확인] */
+  function phoneConfirmModal() {
+    var phone = Core.util.formatPhone(view.apply.phone) || view.apply.phone;
+    return '<div class="modal-back" data-act="phone-confirm-close">' +
+      '<div class="modal confirm phone-confirm" data-stop="1">' +
+      '<div class="confirm-ico" aria-hidden="true">📱</div>' +
+      '<h3>핸드폰 번호 확인</h3>' +
+      '<p class="small mt8">입력하신 번호가 본인 번호가 맞는지 확인해주세요</p>' +
+      '<div class="phone-big">' + esc(phone) + '</div>' +
+      '<p class="tiny muted">맞다면 문자로 인증번호를 보내드려요.</p>' +
+      '<div class="row mt24" style="gap:8px">' +
+      '<button type="button" class="btn ghost grow" data-act="phone-confirm-close">다시 확인</button>' +
+      '<button type="button" class="btn primary grow" data-act="phone-confirm-ok">맞습니다</button>' +
+      '</div></div></div>';
+  }
+  /* [전화번호 인증] — reCAPTCHA + 6자리 문자 인증 */
+  function smsModal() {
+    var s = view.sms || {};
+    var phone = Core.util.formatPhone(view.apply.phone) || view.apply.phone;
+    var left = Number(s.left || 0);
+    var sent = !!s.sent;
+    return '<div class="modal-back" data-act="sms-close">' +
+      '<div class="modal sms-modal" data-stop="1">' +
+      '<h3>전화번호 인증</h3>' +
+      '<p class="small mt8"><b>' + esc(phone) + '</b> 로 인증번호를 보내드려요.</p>' +
+      '<div class="recaptcha-box" id="recaptcha-container"></div>' +
+      (sent
+        ? '<div class="code-field"><input type="tel" data-field="smsCode" value="' + esc(s.code || '') + '" inputmode="numeric" maxlength="6" placeholder="6자리 인증번호" autocomplete="one-time-code"></div>' +
+          '<button type="button" class="btn primary block mt12" data-act="sms-confirm"' + (s.confirming ? ' disabled' : '') + '>' +
+          (s.confirming ? '확인 중…' : '인증 확인') + '</button>' +
+          '<button type="button" class="btn quiet sm block mt8" data-act="sms-send" data-sms-left="' + left + '"' + (left > 0 ? ' disabled' : '') + '>' +
+          (left > 0 ? '재전송 ' + left + '초' : '인증번호 다시 받기') + '</button>'
+        : '<button type="button" class="btn primary block mt12" data-act="sms-send"' + (s.sending ? ' disabled' : '') + '>' +
+          (s.sending ? '보내는 중…' : '인증번호 받기') + '</button>') +
+      (s.error ? '<div class="form-error mt12">' + esc(s.error) + '</div>' : '') +
+      '<button type="button" class="btn quiet sm block mt8" data-act="sms-close">닫기</button>' +
+      '<p class="tiny muted mt8">문자가 오지 않으면 스팸함을 확인하거나 잠시 후 다시 받아 주세요.</p>' +
+      '</div></div>';
+  }
+  /* [일정 시간 확인] */
+  function timeModal() {
+    var id = view.modal ? view.modal.id : null;
+    var r = roundOf(id);
+    if (!r) return '';
+    return '<div class="modal-back" data-act="time-confirm-cancel">' +
+      '<div class="modal confirm" data-stop="1">' +
+      '<div class="confirm-ico" aria-hidden="true">🕑</div>' +
+      '<h3>일정 시간 확인</h3>' +
+      '<p class="small mt12">' + esc(Core.util.dateLabel(r.date)) + ' · ' + esc(r.place) + '</p>' +
+      '<div class="warn-box mt12">⚠️ 주의! 선택하신 시간은 <b>' + esc(r.time) + ' ~ ' + esc(r.endTime) + '</b> 입니다.<br>' +
+      '참가 시간 착오로 인한 날짜변경 및 환불은 불가합니다.</div>' +
+      '<div class="row mt24" style="gap:8px">' +
+      '<button type="button" class="btn ghost grow" data-act="time-confirm-cancel">다른 일정 보기</button>' +
+      '<button type="button" class="btn primary grow" data-act="time-confirm-ok" data-id="' + esc(r.id) + '">확인했습니다</button>' +
+      '</div></div></div>';
+  }
+  /* ---------- 운영자: 신청자 사진 크게 보기 ---------- */
+  function photoViewer() {
+    if (!view.photoView) return '';
+    var urls = view.photoView.urls || [];
+    if (!urls.length) return '';
+    var i = Number(view.photoView.i || 0);
+    if (!(i >= 0 && i < urls.length)) i = 0;
+    var slot = Photo.SLOTS[i];
+    return '<div class="modal-back" data-act="photo-view-close">' +
+      '<div class="modal photo-viewer" data-stop="1">' +
+      '<h3>' + esc(slot ? slot.label : '본인 사진') + '</h3>' +
+      (view.photoView.name ? '<p class="tiny muted mt8">' + esc(view.photoView.name) + '</p>' : '') +
+      '<div class="pv-img"><img src="' + esc(urls[i]) + '" alt=""></div>' +
+      '<div class="row mt16" style="justify-content:center">' +
+      urls.map(function (u, k) {
+        return '<button type="button" class="pv-dot' + (k === i ? ' on' : '') + '" data-act="photo-view-at" data-i="' + k + '">' + (k + 1) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="row mt12" style="justify-content:center">' +
+      '<a class="btn ghost sm" href="' + esc(urls[i]) + '" target="_blank" rel="noopener">원서 열기</a>' +
+      '<button type="button" class="btn quiet sm" data-act="photo-view-close">닫기</button></div>' +
+      '</div></div>';
+  }
+
   /* ============================================================
      렌더
      ============================================================ */
@@ -1394,7 +1675,7 @@ var UI = (function () {
     else if (view.mode === 'vote') body = voteView();
     else if (view.mode === 'apply') body = applyView();
     else body = introView();
-    appEl.innerHTML = body + qrModal() + applyConfirmModal() + toastHtml();
+    appEl.innerHTML = body + qrModal() + applyConfirmModal() + applyModals() + photoViewer() + toastHtml();
     try {
       var cls = [];
       if (view.mode === 'admin') cls.push('has-bar');
@@ -1446,8 +1727,8 @@ var UI = (function () {
       view.applyConfirm = null;
       if (!round) { go('apply'); return; }
       view.tab = round.type;
-      view.form.roundId = round.id;
-      view.formError = '';
+      view.apply.roundId = round.id;
+      view.applyError = '';
       go('apply');
     },
     'apply-notice-ack': function () {
@@ -1458,68 +1739,170 @@ var UI = (function () {
     },
     'intro-apply': function (el) {
       var id = el.getAttribute('data-id');
-      if (id === '__11__') { view.tab = '11'; view.form.roundId = ''; go('apply'); return; }
+      if (id === '__11__') { view.tab = '11'; view.apply.roundId = ''; go('apply'); return; }
       var round = roundOf(id);
       view.tab = round ? round.type : '44';
-      view.form.roundId = id;
+      view.apply.roundId = id;
       go('apply');
     },
     'entry-landing': function () { view.joinCode = ''; view.entry = null; go('vote'); },
     'toast-close': function () { view.toast = ''; render(); },
     'tab': function (el) {
       view.tab = el.getAttribute('data-tab');
-      view.form.roundId = '';
-      view.formError = '';
+      view.apply.roundId = '';
+      view.applyError = '';
+      view.applyStep = 1;
       render();
     },
-    'gender': function (el) { view.form.gender = el.getAttribute('data-val'); render(); },
-    'apply-submit': async function () {
-      if (view.submitting) return;
-      var f = view.form;
-      var round = roundOf(f.roundId) || firstRoundOf(view.tab);
-      /* 입력은 출생연도로 받고, DB 에는 기존 정수 age(한국 나이)로 넣는다 */
-      var birthYear = Number(f.birthYear) || 0;
-      var age = birthYear ? Core.util.ageFromBirthYear(birthYear) : (Number(f.age) || 0);
-      if (!birthYear && !age) { view.formError = '출생연도를 선택해 주세요'; render(); return; }
-      var check = Core.validateApplication({
-        name: f.name, gender: f.gender, age: age, phone: f.phone,
-        consentPrivacy: f.privacy, consentRefund: f.refund, consentMedia: f.media
-      }, round);
-      if (!check.ok) { view.formError = check.reason; render(); return; }
-      view.submitting = true; view.formError = '';
+
+    /* ----- 5단계 신청서 ----- */
+    'apply-home': function () { go('intro'); },
+    'apply-prev': function () {
+      if (view.applyStep > 1) {
+        view.applyStep--;
+        view.applyError = '';
+        render();
+        scrollTop();
+      }
+    },
+    'apply-next': async function () {
+      var step = view.applyStep || 1;
+      var round = roundOf(view.apply.roundId);
+      var check = Core.stepCheck(step, applyData(), round, view.rounds);
+      if (!check.ok) {
+        /* STEP 1 은 [핸드폰 번호 확인] → [전화번호 인증] 모달로 이어진다 */
+        if (check.field === 'phoneVerified') { openPhoneConfirm(); return; }
+        view.applyError = check.reason;
+        render();
+        return;
+      }
+      if (step >= 5) { await submitApply(); return; }
+      view.applyError = '';
+      view.applyStep = step + 1;
+      render();
+      scrollTop();
+    },
+    'gender': function (el) { view.apply.gender = el.getAttribute('data-val'); render(); },
+    'insta-follow': function () {
+      view.apply.instaFollow = !view.apply.instaFollow;
+      render();
+      toast(view.apply.instaFollow ? '인스타 팔로우 확인 완료' : '팔로우 후 다시 눌러 주세요');
+    },
+    'mbti': function (el) { view.apply.mbti = el.getAttribute('data-val'); render(); },
+    /* 휴대폰 번호 확인 모달 */
+    'phone-confirm-close': function () { view.modal = null; render(); },
+    'phone-confirm-ok': function () {
+      view.modal = { kind: 'sms' };
+      view.sms = { sent: false, left: 0, code: '', error: '', sending: false, confirming: false };
+      SMS.reset();
+      render();
+    },
+    'phone-reset': function () {
+      view.apply.phoneVerified = false;
+      stopSmsTimer();
+      SMS.reset();
+      view.sms = { sent: false, left: 0, code: '', error: '', sending: false, confirming: false };
+      render();
+      toast('번호를 다시 입력해 주세요');
+    },
+    /* 문자 인증 */
+    'sms-send': async function () {
+      if (view.sms.sending) return;
+      if (view.sms.sent && view.sms.left > 0) {
+        view.sms.error = '잠시 후 다시 보낼 수 있어요 (재전송 ' + view.sms.left + '초)';
+        render();
+        return;
+      }
+      view.sms.sending = true; view.sms.error = '';
       render();
       try {
-        var dup = false;
-        try { dup = await API.isDuplicate(round.id, f.phone); } catch (e) { dup = false; }
-        if (dup) { view.formError = '이미 같은 회차에 신청된 번호예요. 진행자에게 문의해 주세요.'; }
-        else {
-          var app = {
-            id: Core.util.uid('a'), roundId: round.id, type: round.type,
-            name: String(f.name || '').trim(), gender: f.gender, age: Number(age),
-            phone: String(f.phone || '').trim(), region: String(f.region || '').trim(),
-            job: String(f.job || '').trim(), intro: String(f.intro || '').trim(),
-            hobbies: String(f.hobbies || '').trim(), ideal: String(f.ideal || '').trim(),
-            mbti: Core.util.normalizeMbti(f.mbti),
-            avoidFriends: !!String(f.avoidNote || '').trim(),
-            avoidNote: String(f.avoidNote || '').trim(),
-            allergies: String(f.allergies || '없음').trim() || '없음',
-            channel: f.channel || '인스타',
-            consentMedia: !!f.media, consentPrivacy: !!f.privacy, consentRefund: !!f.refund,
-            paid: false, confirmed: false, number: null, memo: ''
-          };
-          var saved = await API.createApplication(app);
-          view.submitted = { app: saved || app, round: round };
-          view.form = { gender: '', avoidNote: '', media: false, privacy: false, refund: false, roundId: '', channel: '인스타', mbti: '' };
-          loadPublic();
-        }
+        await SMS.send(view.apply.phone, 'recaptcha-container');
+        view.sms.sent = true;
+        view.sms.left = 59;
+        view.sms.code = '';
+        startSmsTimer();
+        toast('인증번호를 보냈어요 · 문자를 확인해 주세요');
       } catch (e) {
-        view.formError = e.message || '신청을 접수하지 못했어요. 잠시 후 다시 시도해 주세요.';
+        view.sms.error = SMS.message(e);
       }
-      view.submitting = false;
+      view.sms.sending = false;
       render();
-      try { window.scrollTo(0, 0); } catch (e) {}
     },
-    'apply-again': function () { view.submitted = null; view.formError = ''; render(); },
+    'sms-confirm': async function () {
+      if (view.sms.confirming) return;
+      var code = String(view.sms.code || '').replace(/[^0-9]/g, '');
+      if (code.length !== 6) { view.sms.error = '6자리 인증번호를 입력해 주세요'; render(); return; }
+      view.sms.confirming = true; view.sms.error = '';
+      render();
+      try {
+        await SMS.confirm(code);
+        view.apply.phoneVerified = true;
+        view.modal = null;
+        stopSmsTimer();
+        toast('전화번호 인증이 완료되었습니다');
+      } catch (e) {
+        view.sms.error = SMS.message(e);
+      }
+      view.sms.confirming = false;
+      render();
+    },
+    'sms-close': function () {
+      view.modal = null;
+      stopSmsTimer();
+      SMS.reset();
+      render();
+    },
+    /* 일정 선택 → [일정 시간 확인] */
+    'round-pick': function (el) {
+      var id = el.getAttribute('data-id');
+      var r = roundOf(id);
+      if (!r) return;
+      var fit = Core.roundAcceptsBirthYear(r, view.apply.birthYear);
+      if (!fit.ok) { toast(fit.reason); return; }
+      view.modal = { kind: 'time', id: id };
+      render();
+    },
+    'time-confirm-cancel': function () { view.modal = null; render(); },
+    'time-confirm-ok': function (el) {
+      var id = el.getAttribute('data-id') || (view.modal && view.modal.id);
+      view.modal = null;
+      view.apply.roundId = id;
+      view.apply.timeAck = true;
+      view.applyError = '';
+      render();
+      toast('일정을 선택했어요');
+    },
+    /* 본인 사진 3장 */
+    'photo-pick': async function (el) {
+      var slot = el.getAttribute('data-slot');
+      var file = el.files && el.files[0];
+      if (!slot) return;
+      if (!file) return;
+      view.photo[slot] = { url: '', thumb: '', uploading: true, error: '', fallback: false };
+      render();
+      try {
+        var res = await Photo.pick(slot, file);
+        view.photo[slot] = { url: res.url, thumb: res.thumb, uploading: false, error: '', fallback: !!res.fallback };
+      } catch (e) {
+        view.photo[slot] = { url: '', thumb: '', uploading: false, error: (e && e.message) || '사진을 올리지 못했어요', fallback: false };
+      }
+      render();
+    },
+    'photo-clear': function (el) {
+      var slot = el.getAttribute('data-slot');
+      if (!slot) return;
+      view.photo[slot] = emptyPhoto();
+      render();
+    },
+    'apply-submit': async function () { await submitApply(); },
+    'apply-again': function () {
+      view.submitted = null;
+      view.apply = newApply();
+      view.photo = newPhotos();
+      view.applyStep = 1;
+      view.applyError = '';
+      render();
+    },
 
     /* ----- 운영자 ----- */
     'admin-login': async function () {
@@ -1555,7 +1938,7 @@ var UI = (function () {
     'admin-logout': async function () {
       await API.signOut();
       view.adminRounds = []; view.adminApps = []; view.adminVotes = []; view.adminInterests = [];
-      view.adminRoundId = null; view.adminTab = 'rounds'; view.adminNewRound = false; view.adminError = '';
+      view.adminRoundId = null; view.adminTab = 'rounds'; view.adminError = '';
       toast('로그아웃했어요');
       go('intro');
       loadPublic();
@@ -1601,10 +1984,57 @@ var UI = (function () {
       } catch (e) { toast(e.message); }
     },
     'admin-newround': function () {
-      view.adminNewRound = !view.adminNewRound;
-      view.roundError = '';
-      if (view.adminNewRound) view.adminTab = 'rounds';
+      if (view.roundFormOpen && view.roundFormMode === 'create') {
+        view.roundFormOpen = false;
+      } else {
+        view.roundFormOpen = true;
+        view.roundFormMode = 'create';
+        view.roundForm = {};
+        view.roundError = '';
+        view.adminTab = 'rounds';
+      }
       render();
+    },
+    'admin-roundform-close': function () {
+      view.roundFormOpen = false;
+      view.roundError = '';
+      render();
+    },
+    'admin-editround': function (el) {
+      var r = adminRoundOf(el.getAttribute('data-id')) || adminRoundOf(view.adminRoundId);
+      if (!r) return;
+      view.roundFormOpen = true;
+      view.roundFormMode = 'edit';
+      view.roundError = '';
+      view.roundForm = {
+        title: r.title, type: r.type, date: r.date, time: r.time,
+        endTime: r.endTime, place: r.place, fee: r.fee,
+        minBirthYear: r.minBirthYear == null ? '' : r.minBirthYear,
+        maxBirthYear: r.maxBirthYear == null ? '' : r.maxBirthYear
+      };
+      render();
+    },
+    'admin-saveround': async function () {
+      var r = adminRoundOf(view.adminRoundId);
+      if (!r) return;
+      var f = view.roundForm || {};
+      if (!String(f.title || '').trim()) { view.roundError = '회차 이름을 입력해 주세요'; render(); return; }
+      if (!f.date) { view.roundError = '날짜를 입력해 주세요'; render(); return; }
+      var patch = {
+        title: String(f.title).trim(), type: f.type === '11' ? '11' : '44',
+        date: f.date, time: f.time || '19:00', end_time: f.endTime || '21:00',
+        place: String(f.place || '').trim() || '서울대입구역 인근 (확정 후 안내)',
+        fee: Number(f.fee || 0),
+        min_birth_year: f.minBirthYear ? Number(f.minBirthYear) : null,
+        max_birth_year: f.maxBirthYear ? Number(f.maxBirthYear) : null
+      };
+      try {
+        await API.updateRound(r.id, patch);
+        view.roundFormOpen = false;
+        view.roundError = '';
+        toast('회차 정보를 수정했어요');
+        await loadAdmin();
+      } catch (e) { view.roundError = e.message; render(); }
     },
     'admin-createround': async function () {
       var f = view.roundForm || {};
@@ -1617,15 +2047,37 @@ var UI = (function () {
           endTime: f.endTime || '21:00',
           place: String(f.place || '서울대입구역 인근 (확정 후 안내)').trim(),
           fee: Number(f.fee || 0), note: '', status: 'open',
-          entryLock: 'open', strictRoster: true, joinCode: Core.util.newToken().slice(0, 6)
+          entryLock: 'open', strictRoster: true, joinCode: Core.util.newToken().slice(0, 6),
+          minBirthYear: f.minBirthYear ? Number(f.minBirthYear) : null,
+          maxBirthYear: f.maxBirthYear ? Number(f.maxBirthYear) : null
         });
-        view.adminNewRound = false;
+        view.roundFormOpen = false;
         view.roundForm = {};
         view.roundError = '';
         if (created && created.id) view.adminRoundId = created.id;
         toast('새 회차를 만들었어요');
         await loadAdmin();
       } catch (e) { view.roundError = e.message; render(); }
+    },
+    /* 운영자: 신청자 사진 크게 보기 */
+    'admin-photo': function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a || !(a.photoUrls || []).length) return;
+      view.photoView = {
+        urls: a.photoUrls,
+        i: Number(el.getAttribute('data-i') || 0),
+        name: a.name + (a.number ? ' · ' + Core.util.numLabel(a.gender, a.number) : '')
+      };
+      render();
+    },
+    'photo-view-at': function (el) {
+      if (!view.photoView) return;
+      view.photoView.i = Number(el.getAttribute('data-i') || 0);
+      render();
+    },
+    'photo-view-close': function () {
+      view.photoView = null;
+      render();
     },
     'admin-delround': async function (el) {
       if (!confirmOk('이 회차와 신청·투표 기록을 모두 삭제할까요?\n되돌릴 수 없습니다.')) return;
@@ -1823,6 +2275,106 @@ var UI = (function () {
     }
   };
 
+  /* ---------- 신청서 도우미 ---------- */
+  var smsTimer = null;
+  function scrollTop() {
+    try { window.scrollTo(0, 0); } catch (e) {}
+  }
+  function openPhoneConfirm() {
+    view.applyError = '';
+    view.modal = { kind: 'phone-confirm' };
+    render();
+  }
+  function startSmsTimer() {
+    stopSmsTimer();
+    if (typeof setInterval !== 'function') return;
+    smsTimer = setInterval(function () {
+      if (!view.sms) return;
+      if (view.sms.left > 0) view.sms.left--;
+      updateSmsTimerDom();
+      if (view.sms.left <= 0) stopSmsTimer();
+    }, 1000);
+  }
+  function stopSmsTimer() {
+    if (smsTimer && typeof clearInterval === 'function') clearInterval(smsTimer);
+    smsTimer = null;
+  }
+  function updateSmsTimerDom() {
+    var el = document.querySelector('[data-sms-left]');
+    if (!el) return;
+    var left = Number(view.sms.left || 0);
+    el.textContent = left > 0 ? '재전송 ' + left + '초' : '인증번호 다시 받기';
+    el.disabled = left > 0;
+    el.setAttribute('data-sms-left', String(left));
+  }
+  function updateIdealCount() {
+    var el = document.querySelector('[data-ideal-count]');
+    if (!el) return;
+    el.textContent = String(Core.idealLength(view.apply.ideal));
+  }
+
+  async function submitApply() {
+    if (view.submitting) return;
+    var a = view.apply;
+    var round = roundOf(a.roundId);
+    var birthYear = Number(a.birthYear) || 0;
+    var age = birthYear ? Core.util.ageFromBirthYear(birthYear) : 0;
+    var data = {
+      name: a.name, gender: a.gender, age: age, phone: a.phone, birthYear: birthYear,
+      height: a.height, ideal: a.ideal,
+      consentPrivacy: a.privacy, consentRefund: a.refund, consentMedia: a.media,
+      phoneVerified: a.phoneVerified, photos: photoUrlMap()
+    };
+    var check = Core.validateApplication(data, round);
+    if (!check.ok) {
+      view.applyStep = Core.stepForField(check.field);
+      view.applyError = check.reason;
+      render();
+      scrollTop();
+      return;
+    }
+    view.submitting = true; view.applyError = '';
+    render();
+    try {
+      var dup = false;
+      try { dup = await API.isDuplicate(round.id, Core.util.normalizePhone(a.phone)); } catch (e) { dup = false; }
+      if (dup) {
+        view.applyError = '이미 같은 회차에 신청된 번호예요. 진행자에게 문의해 주세요.';
+      } else {
+        var trim = function (v) { return String(v == null ? '' : v).trim(); };
+        var app = {
+          id: Core.util.uid('a'), roundId: round.id, type: round.type,
+          name: trim(a.name), gender: a.gender, age: Number(age),
+          phone: Core.util.normalizePhone(a.phone) || trim(a.phone),
+          region: trim(a.region), job: trim(a.job), intro: '', hobbies: '',
+          ideal: trim(a.ideal), mbti: Core.util.normalizeMbti(a.mbti),
+          avoidFriends: !!trim(a.avoidNote), avoidNote: trim(a.avoidNote),
+          allergies: trim(a.allergies) || '없음', channel: a.channel || '인스타',
+          consentMedia: !!a.media, consentPrivacy: !!a.privacy, consentRefund: !!a.refund,
+          height: Number(a.height) || null,
+          whyApply: trim(a.whyApply),
+          photoUrls: Photo.keys().map(function (k) { return photoUrlMap()[k]; }).filter(function (u) { return !!u; }),
+          phoneVerified: !!a.phoneVerified,
+          paid: false, confirmed: false, number: null, memo: ''
+        };
+        var saved = await API.createApplication(app);
+        view.submitted = { app: saved || app, round: round };
+        view.apply = newApply();
+        view.photo = newPhotos();
+        view.applyStep = 1;
+        view.sms = { sent: false, left: 0, code: '', error: '', sending: false, confirming: false };
+        stopSmsTimer();
+        SMS.reset();
+        loadPublic();
+      }
+    } catch (e) {
+      view.applyError = e.message || '신청을 접수하지 못했어요. 잠시 후 다시 시도해 주세요.';
+    }
+    view.submitting = false;
+    render();
+    scrollTop();
+  }
+
   /* ---------- 번호 배정 ---------- */
   async function assignSlot(app, number) {
     if (number != null) {
@@ -1862,6 +2414,9 @@ var UI = (function () {
   }
 
   /* ---------- 입력 동기화 ---------- */
+  var APPLY_TEXT_FIELDS = ['name', 'phone', 'birthYear', 'height', 'region', 'job', 'avoidNote', 'allergies', 'channel', 'ideal', 'whyApply', 'mbti'];
+  var APPLY_CONSENTS = ['privacy', 'refund', 'media'];
+  var ROUND_FIELDS = ['title', 'type', 'date', 'time', 'endTime', 'place', 'fee', 'minBirthYear', 'maxBirthYear'];
   function syncField(el) {
     var key = el.getAttribute('data-field');
     if (!key) return false;
@@ -1872,14 +2427,24 @@ var UI = (function () {
     if (key === 'entryPhone') { view.entryPhone = val; view.entryError = ''; return true; }
     if (key === 'adminEmail') { view.adminEmail = val; return true; }
     if (key === 'adminPw') { view.adminPw = val; return true; }
-    if (view.adminNewRound && ['title', 'type', 'date', 'time', 'endTime', 'place', 'fee'].indexOf(key) >= 0) {
+    if (key === 'smsCode') {
+      view.sms.code = String(val || '').replace(/[^0-9]/g, '').slice(0, 6);
+      view.sms.error = '';
+      return true;
+    }
+    if (view.roundFormOpen && ROUND_FIELDS.indexOf(key) >= 0) {
       view.roundForm[key] = val;
       return true;
     }
-    view.form[key] = val;
-    /* 출생연도를 고르면 바로 '한국 나이 ○살' 힌트를 다시 그린다 */
-    if (key === 'birthYear') render();
-    return true;
+    if (APPLY_CONSENTS.indexOf(key) >= 0) { view.apply[key] = val; return true; }
+    if (APPLY_TEXT_FIELDS.indexOf(key) >= 0) {
+      view.apply[key] = key === 'phone' ? String(val || '').replace(/[^0-9]/g, '') : val;
+      if (key === 'ideal') updateIdealCount();
+      /* 출생연도는 입력하는 즉시 '한국 나이 ○살' 힌트를 다시 그린다 */
+      if (key === 'birthYear') render();
+      return true;
+    }
+    return false;
   }
 
   function run(name, el, e) {
@@ -1965,7 +2530,8 @@ var UI = (function () {
       parseRoute: parseRoute, voteView: voteView, introView: introView, applyView: applyView,
       adminView: adminView, participantView: participantView, resultModel: resultModel,
       timelineHtml: timelineHtml, printSheetHtml: printSheetHtml, seatsFor: seatsFor, loadPublic: loadPublic,
-      loadAdmin: loadAdmin, doLookup: doLookup
+      loadAdmin: loadAdmin, doLookup: doLookup, syncField: syncField, stepBody: stepBody,
+      applyData: applyData, submitApply: submitApply
     }
   };
 })();

@@ -183,8 +183,23 @@ var API = (function () {
       id: r.id, type: r.type, title: r.title, date: r.date, time: r.time,
       endTime: r.end_time, place: r.place, fee: Number(r.fee || 0), note: r.note || '',
       status: r.status, entryLock: r.entry_lock, strictRoster: r.strict_roster !== false,
-      joinCode: r.join_code, createdAt: r.created_at
+      joinCode: r.join_code, createdAt: r.created_at,
+      minBirthYear: r.min_birth_year == null ? null : Number(r.min_birth_year),
+      maxBirthYear: r.max_birth_year == null ? null : Number(r.max_birth_year)
     };
+  }
+  function photoList(v) {
+    if (!v) return [];
+    if (Object.prototype.toString.call(v) === '[object Array]') {
+      return v.filter(function (u) { return !!u; }).map(function (u) { return String(u); });
+    }
+    if (typeof v === 'string') {
+      try {
+        var o = JSON.parse(v);
+        return Object.prototype.toString.call(o) === '[object Array]' ? o.filter(function (u) { return !!u; }) : [];
+      } catch (e) { return []; }
+    }
+    return [];
   }
   function mapApp(a) {
     return {
@@ -195,6 +210,10 @@ var API = (function () {
       allergies: a.allergies, channel: a.channel,
       consentMedia: !!a.consent_media, consentPrivacy: a.consent_privacy !== false,
       consentRefund: a.consent_refund !== false,
+      height: a.height == null || a.height === '' ? null : Number(a.height),
+      whyApply: a.why_apply || '',
+      photoUrls: photoList(a.photo_urls),
+      phoneVerified: !!a.phone_verified,
       paid: !!a.paid, confirmed: !!a.confirmed,
       number: a.number == null ? null : Number(a.number),
       memo: a.memo || '', createdAt: a.created_at
@@ -218,6 +237,13 @@ var API = (function () {
     };
     /* note 칸이 없는 예전 스키마에서도 회차 생성이 실패하지 않게, 값이 있을 때만 보낸다 */
     if (r.note) row.note = r.note;
+    /* 출생연도 제한(step-upgrade.sql) — 값이 있을 때만 보낸다 */
+    if (r.minBirthYear !== undefined && r.minBirthYear !== null && r.minBirthYear !== '') {
+      row.min_birth_year = Number(r.minBirthYear);
+    }
+    if (r.maxBirthYear !== undefined && r.maxBirthYear !== null && r.maxBirthYear !== '') {
+      row.max_birth_year = Number(r.maxBirthYear);
+    }
     return row;
   }
   function appToRow(a) {
@@ -231,8 +257,21 @@ var API = (function () {
       consent_refund: !!a.consentRefund,
       paid: !!a.paid, confirmed: !!a.confirmed,
       number: a.number == null ? null : Number(a.number),
-      memo: a.memo || ''
+      memo: a.memo || '',
+      height: a.height == null || a.height === '' ? null : Number(a.height),
+      why_apply: a.whyApply || '',
+      photo_urls: a.photoUrls || [],
+      phone_verified: !!a.phoneVerified
     };
+  }
+  /* step-upgrade.sql 을 아직 실행하지 않은 DB(모르는 칸)면 새 칸만 빼고 다시 보낸다 */
+  function isUnknownColumn(e) {
+    if (!e) return false;
+    var text = String((e.data && (e.data.message || e.data.hint)) || e.message || '');
+    var named = /height|why_apply|photo_urls|phone_verified|min_birth_year|max_birth_year/i.test(text);
+    if (!named) return false;
+    if (/column/i.test(text)) return true;
+    return !!(e.data && /PGRST204|42703/.test(String(e.data.code || '')));
   }
 
   /* ---------- 공개(참가자) ---------- */
@@ -269,9 +308,19 @@ var API = (function () {
   async function createApplication(app) {
     /* anon 은 applications SELECT 권한이 없으므로 return=representation 을 쓰지 않는다
        (행은 화면에서 만든 값과 동일하므로 그대로 사용) */
-    await request('/rest/v1/applications', {
-      method: 'POST', body: appToRow(app), prefer: 'return=minimal'
-    });
+    var row = appToRow(app);
+    try {
+      await request('/rest/v1/applications', { method: 'POST', body: row, prefer: 'return=minimal' });
+    } catch (e) {
+      if (!isUnknownColumn(e)) throw e;
+      /* 예전 스키마: 새 칸(height·why_apply·photo_urls·phone_verified)만 빼고 재시도 */
+      var slim = {};
+      Object.keys(row).forEach(function (k) {
+        if (['height', 'why_apply', 'photo_urls', 'phone_verified'].indexOf(k) < 0) slim[k] = row[k];
+      });
+      await request('/rest/v1/applications', { method: 'POST', body: slim, prefer: 'return=minimal' });
+      app.degraded = true;
+    }
     return app;
   }
   async function lookup(roundId, name, phone) {
@@ -318,10 +367,23 @@ var API = (function () {
     return (rows || []).map(mapInterest);
   }
   async function createRound(round) {
-    var rows = await request('/rest/v1/rounds', {
-      method: 'POST', body: roundToRow(round), prefer: 'return=representation', auth: 'admin'
-    });
-    return rows && rows[0] ? mapRound(rows[0]) : round;
+    var row = roundToRow(round);
+    try {
+      var rows = await request('/rest/v1/rounds', {
+        method: 'POST', body: row, prefer: 'return=representation', auth: 'admin'
+      });
+      return rows && rows[0] ? mapRound(rows[0]) : round;
+    } catch (e) {
+      if (!isUnknownColumn(e)) throw e;
+      var slim = {};
+      Object.keys(row).forEach(function (k) {
+        if (['min_birth_year', 'max_birth_year'].indexOf(k) < 0) slim[k] = row[k];
+      });
+      var again = await request('/rest/v1/rounds', {
+        method: 'POST', body: slim, prefer: 'return=representation', auth: 'admin'
+      });
+      return again && again[0] ? mapRound(again[0]) : round;
+    }
   }
   async function updateRound(id, patch) {
     var rows = await request('/rest/v1/rounds?id=eq.' + enc(id), {
@@ -342,6 +404,64 @@ var API = (function () {
     return await request('/rest/v1/applications?id=eq.' + enc(id), { method: 'DELETE', prefer: 'return=minimal', auth: 'admin' });
   }
 
+  /* ---------- Storage(본인 사진) ---------- */
+  function b64ToBytes(b64) {
+    var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    var lookup = {}, i, buf = 0, bits = 0, out = [];
+    for (i = 0; i < chars.length; i++) lookup[chars.charAt(i)] = i;
+    for (i = 0; i < b64.length; i++) {
+      var c = b64.charAt(i);
+      if (c === '=') break;
+      var v = lookup[c];
+      if (v === undefined) continue;
+      buf = (buf << 6) | v;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xFF); }
+    }
+    return out;
+  }
+  function splitDataUrl(dataUrl) {
+    var s = String(dataUrl || '');
+    var comma = s.indexOf(',');
+    var head = comma < 0 ? '' : s.slice(0, comma);
+    var body = comma < 0 ? s : s.slice(comma + 1);
+    var m = head.match(/^data:([^;]+)/);
+    return { mime: m ? m[1].toLowerCase() : 'image/jpeg', base64: body };
+  }
+  /* applicant-photos 버킷에 올리고 공개 URL 을 돌려준다 */
+  async function uploadPhoto(path, dataUrl, bucket) {
+    var parts = splitDataUrl(dataUrl);
+    var bytes = b64ToBytes(parts.base64);
+    if (!bytes.length) throw apiError('사진을 읽지 못했어요. 다른 사진으로 다시 시도해 주세요.', 0);
+    var name = String(path || '').replace(/^\/+/, '');
+    var url = CONFIG.URL + '/storage/v1/object/' + (bucket || 'applicant-photos') + '/' + name;
+    var res, text = '', data = null;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          apikey: CONFIG.KEY,
+          Authorization: 'Bearer ' + CONFIG.KEY,
+          'Content-Type': parts.mime,
+          'x-upsert': 'true',
+          'cache-control': 'max-age=3600'
+        },
+        body: new Uint8Array(bytes)
+      });
+    } catch (e) {
+      throw apiError('사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요.', 0);
+    }
+    try { text = await res.text(); } catch (e) { text = ''; }
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+    if (!res.ok) {
+      if (res.status === 404 || (data && /bucket/i.test(String(data.message || data.error || '')))) {
+        throw apiError('사진 저장소(applicant-photos 버킷)가 아직 준비되지 않았어요.', res.status, data);
+      }
+      throw apiError(pickMessage(data, res.status), res.status, data);
+    }
+    return CONFIG.URL + '/storage/v1/object/public/' + (bucket || 'applicant-photos') + '/' + name;
+  }
+
   return {
     config: CONFIG,
     isSignedIn: isSignedIn, adminEmail: adminEmail, currentSession: currentSession,
@@ -352,6 +472,7 @@ var API = (function () {
     adminRounds: adminRounds, adminApplications: adminApplications, adminVotes: adminVotes,
     adminInterests: adminInterests, createRound: createRound, updateRound: updateRound,
     deleteRound: deleteRound, updateApplication: updateApplication, deleteApplication: deleteApplication,
+    uploadPhoto: uploadPhoto,
     _map: { round: mapRound, app: mapApp, roundToRow: roundToRow, appToRow: appToRow }
   };
 })();

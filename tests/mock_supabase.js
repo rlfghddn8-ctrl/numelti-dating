@@ -5,12 +5,15 @@ var __mock = (function () {
   'use strict';
 
   var db = { rounds: [], applications: [], votes: [], interests: [] };
+  var storage = [];            /* Storage 업로드 기록 */
   var users = [{ email: 'owner@numelti.com', password: 'numelti-pw-1234' }];
   var tokens = {};
   var clock = null;          /* null 이면 실제 현재 시각 */
   var calls = [];            /* 요청 로그 (검증용) */
   var failMode = null;       /* 'offline' | null */
   var missingRpcs = {};      /* 의도적으로 없는 RPC (SQL 미실행 상황 재현) */
+  var missingBucket = false; /* applicant-photos 버킷이 없는 상황 */
+  var missingColumns = false; /* step-upgrade.sql 미실행(예전 스키마) 상황 */
 
   function now() { return clock == null ? Date.now() : clock; }
   function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
@@ -160,11 +163,21 @@ var __mock = (function () {
     opts = opts || {};
     var method = (opts.method || 'GET').toUpperCase();
     var headers = opts.headers || {};
-    var body = opts.body ? JSON.parse(opts.body) : null;
+    var rawBody = opts.body;
+    var body = null;
+    if (rawBody != null) {
+      if (typeof rawBody === 'string') {
+        try { body = JSON.parse(rawBody); } catch (e) { body = null; }
+      } else if (typeof rawBody.length === 'number') {
+        body = { bytes: rawBody.length };   /* Uint8Array 등 바이너리 본문 */
+      }
+    }
     var auth = String(headers.Authorization || '');
     var bearer = auth.replace(/^Bearer\s+/i, '');
     var apiKey = String(headers.apikey || '');
-    calls.push({ method: method, url: url, body: body, bearer: bearer });
+    calls.push({ method: method, url: url, body: body, bearer: bearer,
+      bytes: (typeof rawBody === 'object' && rawBody && rawBody.length) || 0,
+      contentType: headers['Content-Type'] || '' });
 
     if (failMode === 'offline') throw new Error('network');
     if (!apiKey) return { status: 401, body: { message: 'No API key found in request' } };
@@ -172,6 +185,24 @@ var __mock = (function () {
     var parsed = parseQuery(url.replace(/^https?:\/\/[^\/]+/, ''));
     var base = parsed.base;
     var q = parsed.q;
+
+    /* ---------- Storage ---------- */
+    if (base.indexOf('/storage/v1/object/') === 0) {
+      if (missingBucket) {
+        return { status: 404, body: { statusCode: '404', error: 'Bucket not found', message: 'Bucket not found' } };
+      }
+      var key = base.slice('/storage/v1/object/'.length);
+      if (key.indexOf('applicant-photos/') !== 0) {
+        return { status: 400, body: { error: 'InvalidBucketName', message: 'invalid bucket' } };
+      }
+      if (method === 'POST' || method === 'PUT') {
+        var size = body && body.bytes ? body.bytes : 0;
+        if (!size) return { status: 400, body: { error: 'InvalidRequest', message: 'empty file' } };
+        storage.push({ key: key, bytes: size, contentType: headers['Content-Type'] });
+        return { status: 200, body: { Key: key, Id: 'st-' + storage.length } };
+      }
+      return { status: 405, body: { error: 'method not allowed', message: 'method not allowed' } };
+    }
 
     /* ---------- Auth ---------- */
     if (base === '/auth/v1/token') {
@@ -263,6 +294,11 @@ var __mock = (function () {
         var r = clone(body);
         r.created_at = isoNow();
         if (!r.note) r.note = '';
+        if (missingColumns) {
+          if (r.min_birth_year != null || r.max_birth_year != null) {
+            return { status: 400, body: pgError('PGRST204', "Could not find the 'min_birth_year' column of 'rounds' in the schema cache") };
+          }
+        }
         db.rounds.push(r);
         return { status: 201, body: [clone(r)] };
       }
@@ -286,6 +322,14 @@ var __mock = (function () {
       if (method === 'GET') { var g1 = needAdmin(); if (g1) return g1; return { status: 200, body: applyFilters(clone(db.applications), filters(q)) }; }
       if (method === 'POST') {
         var a = clone(body);
+        if (missingColumns) {
+          var bad = Object.keys(a).filter(function (k) {
+            return ['height', 'why_apply', 'photo_urls', 'phone_verified'].indexOf(k) >= 0;
+          })[0];
+          if (bad) {
+            return { status: 400, body: pgError('PGRST204', "Could not find the '" + bad + "' column of 'applications' in the schema cache") };
+          }
+        }
         if (db.applications.some(function (x) { return x.id === a.id; })) {
           return { status: 409, body: pgError('23505', 'duplicate key value violates unique constraint "applications_pkey"') };
         }
@@ -345,16 +389,21 @@ var __mock = (function () {
   /* ---------- 테스트 도우미 ---------- */
   return {
     db: db,
+    storage: storage,
     calls: calls,
     setNow: function (ms) { clock = ms; },
     resetClock: function () { clock = null; },
+    setMissingBucket: function (on) { missingBucket = !!on; },
+    setMissingColumns: function (on) { missingColumns = !!on; },
+    clearStorage: function () { storage.length = 0; },
     addUser: function (email, password) { users.push({ email: email, password: password }); },
     addRound: function (r) {
       var base = {
         id: 'r-' + (db.rounds.length + 1), type: '44', title: '테스트 회차',
         date: '2027-01-10', time: '19:00', end_time: '21:00', place: '서울대입구역 4번 출구 도보 1분',
         fee: 30000, note: '', status: 'open', entry_lock: 'open', strict_roster: true,
-        join_code: 'CODE' + (db.rounds.length + 1), created_at: isoNow()
+        join_code: 'CODE' + (db.rounds.length + 1), created_at: isoNow(),
+        min_birth_year: null, max_birth_year: null
       };
       Object.keys(r || {}).forEach(function (k) { base[k] = r[k]; });
       db.rounds.push(base);
@@ -366,7 +415,8 @@ var __mock = (function () {
         type: '44', name: '테스트', gender: 'M', age: 30, phone: '010-0000-' + String(1000 + db.applications.length),
         region: '', job: '', intro: '', hobbies: '', ideal: '', mbti: '', avoid_friends: false, avoid_note: '',
         allergies: '없음', channel: '인스타', consent_media: false, consent_privacy: true, consent_refund: true,
-        paid: true, confirmed: true, number: null, memo: '', created_at: isoNow()
+        paid: true, confirmed: true, number: null, memo: '', created_at: isoNow(),
+        height: null, why_apply: '', photo_urls: [], phone_verified: false
       };
       Object.keys(r || {}).forEach(function (k) { base[k] = r[k]; });
       db.applications.push(base);

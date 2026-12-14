@@ -1,8 +1,9 @@
 """UI 종단 검증: 빌드된 index.html 을 DOM 심(shim) + Supabase 대역(mock) 위에서 실제로 돌린다.
    - 소개/신청/투표·매칭 화면이 mock DB 를 읽어 그리는지
-   - 신청이 POST 로 저장되고 계좌·문의처가 실제 값으로 나오는지
-   - 입장(신청 확인 → 본 행사) · 투표 · 결과 · 2차 연결(요청→수락) 이 DB 를 거쳐 동작하는지
-   - 운영자 이메일 로그인 · 입장 제어 · 배정 · 매칭 집계 · CSV · 회차 생성
+   - 5단계 신청서(휴대폰 번호 확인 → Firebase SMS 인증(대역) → 일정 선택 → 프로필 → 사진 3장) 흐름
+   - 사진이 Supabase Storage 로 올라가고, 버킷이 없으면 DataURL 로 폴백하는지
+   - 신청·투표·결과·2차 연결(요청→수락) 이 DB 를 거쳐 동작하는지
+   - 운영자 이메일 로그인 · 입장 제어 · 배정 · 매칭 집계 · CSV · 회차 생성/수정(출생연도 제한)
    """
 import json
 import os
@@ -21,7 +22,7 @@ function __stub(id) {
   var attrs = {};
   var el = {
     id: id, innerHTML: '', textContent: '', value: '', checked: false,
-    type: 'text', className: '', style: {},
+    type: 'text', className: '', style: {}, files: null,
     classList: { add: function(){}, remove: function(){}, toggle: function(){}, contains: function(){ return false; } },
     addEventListener: function(){}, removeEventListener: function(){},
     appendChild: function(){}, removeChild: function(){}, remove: function(){},
@@ -55,17 +56,25 @@ var localStorage = (function(){ var m={}; return { getItem:function(k){return k 
 var sessionStorage = (function(){ var m={}; return { getItem:function(k){return k in m?m[k]:null;}, setItem:function(k,v){m[k]=String(v);}, removeItem:function(k){delete m[k];}, clear:function(){m={};} }; })();
 var location = { href: 'https://numelti-dating.vercel.app/', search: '', hash: '', protocol: 'https:' };
 var navigator = { clipboard: null };
+/* 테스트용 Firebase SMS 대역 — window.__NUMELTI_MOCK_SMS__ 가 있으면 네트워크를 타지 않는다 */
 var window = {
   confirm: function(){ return true; }, print: function(){}, scrollTo: function(){},
-  addEventListener: function(){}, location: location, document: document
+  addEventListener: function(){}, location: location, document: document,
+  __NUMELTI_MOCK_SMS__: { code: '123456', sent: [], verified: false }
 };
 var console = { warn: function(){}, log: function(){}, error: function(){} };
 function setTimeout(fn){ return 0; }
 function clearTimeout(){}
+/* 파일 선택 대역: { dataUrl: 'data:image/jpeg;base64,...' } */
+function FileReader(){ this.result = ''; this.onload = null; this.onerror = null; }
+FileReader.prototype.readAsDataURL = function (file) {
+  this.result = (file && file.dataUrl) || 'data:image/jpeg;base64,AAAA';
+  if (this.onload) this.onload();
+};
 """
 
 
-def drain(c, limit=400):
+def drain(c, limit=600):
     """async/await 체인을 끝까지 실행"""
     for _ in range(limit):
         if not c.execute_pending_job():
@@ -122,7 +131,7 @@ def check(name, cond, extra=""):
         print(f"  ok   {name}")
     else:
         failed += 1
-        print(f"  FAIL {name} {str(extra)[:220]}")
+        print(f"  FAIL {name} {str(extra)[:260]}")
 
 
 def html_of(c):
@@ -157,11 +166,37 @@ def js(c, expr):
     return json.loads(c.eval("JSON.stringify(" + expr + ")"))
 
 
+def field(c, key, value, kind="text", checked=False):
+    """폼 입력 한 칸을 타이핑한 것과 같게 만든다(syncField)."""
+    c.eval(
+        "(function(){ var el = __stub('t'); el.setAttribute('data-field', %s); el.type = %s; el.value = %s; el.checked = %s;"
+        " UI._internal.syncField(el); })()"
+        % (json.dumps(key), json.dumps(kind), json.dumps(str(value)), "true" if checked else "false")
+    )
+
+
+def pick_photo(c, slot, b64="AAAA"):
+    c.eval(
+        "(function(){ var el = __stub('t'); el.setAttribute('data-slot', %s);"
+        " el.files = [{ dataUrl: 'data:image/jpeg;base64,%s', name: 'p.jpg' }];"
+        " UI.run('photo-pick', el); })()" % (json.dumps(slot), b64)
+    )
+    drain(c)
+
+
 def age_rows(c):
     """일정 카드 나이 보기 패널의 (출생연도, 성별, 막대%, 인원) 목록"""
     return re.findall(
         r'<span class="age-yy">([^<]+)</span><span class="age-bar"><i class="([fm])" style="width:(\d+)%"></i></span>'
         r'<span class="age-cnt">(\d+)명</span>', html_of(c))
+
+
+def apply_state(c, **kw):
+    c.eval("Object.assign(UI.view.apply, %s);" % json.dumps(kw))
+
+
+def set_sms_code(c, code):
+    field(c, "smsCode", code)
 
 
 def main():
@@ -210,13 +245,14 @@ def main():
     rows = age_rows(c)
     check("같은 출생연도는 합산", ("99년생", "f", "100", "2") in rows, rows)
     check("막대는 인원에 비례", ("97년생", "f", "50", "1") in rows, rows)
-    check("여자 합계 4명", '<div class="age-head f"><span>여자</span><span class="age-total">4명</span>' in html_of(c), html_of(c)[-400:])
+    check("여자 합계 4명", '<div class="age-head f"><span>여자</span><span class="age-total">4명</span>' in html_of(c),
+          html_of(c)[-400:])
     c.eval("__mock.db.applications.filter(function(a){return a.id==='a-f2';})[0].age=29;")
     print("\n[나이 보기 — SQL 미실행(404) 폴백]")
     c.eval("__mock.setMissingRpc('get_round_age_stats', true);")
     run(c, "reload")
     h = html_of(c)
-    check("사이트는 그대로 뜰다", "다가오는 일정" in h and "1월 10일(일) 4:4 소개팅" in h, h[:200])
+    check("사이트는 그대로 뜬다", "다가오는 일정" in h and "1월 10일(일) 4:4 소개팅" in h, h[:200])
     check("빈 상태 안내", h.count("아직 확정된 참가자가 없어요") == 2, h.count("아직 확정된 참가자가 없어요"))
     check("빈 나이 데이터", js(c, "UI.view.ageStats") == [])
     c.eval("__mock.setMissingRpc('get_round_age_stats', false);")
@@ -237,7 +273,7 @@ def main():
     run(c, "apply-confirm-go", **{"data-id": "r-1"})
     h = html_of(c)
     check("이동하기 → 신청 탭", "신청서 작성" in h, h[:200])
-    check("회차가 선택됨", js(c, "UI.view.form.roundId") == "r-1", js(c, "UI.view.form.roundId"))
+    check("회차가 미리 선택됨", js(c, "UI.view.apply.roundId") == "r-1", js(c, "UI.view.apply.roundId"))
     check("모달 닫힘", "신청서로 이동할까요?" not in h)
 
     print("\n[신청 — 참가 안내 게이트]")
@@ -258,49 +294,296 @@ def main():
     check("1:1 안내는 무료", "무료 (유튜브 촬영 콘텐츠)" in h and "촬영 40~60분" in h, h[:400])
     run(c, "tab", **{"data-tab": "44"})
 
-    print("\n[신청 — 실제 DB 저장]")
+    print("\n[스텝 폼 — 진행 바 · 홈/이전]")
     run(c, "apply-notice-ack")
     h = html_of(c)
-    check("확인했습니다 → 입력 폼", "4:4 소개팅 신청" in h and 'data-field="name"' in h, h[:300])
+    check("확인했습니다 → 스텝 1", "STEP 1" in h and 'data-field="name"' in h, h[:300])
     check("확인 상태 세션 저장", c.eval("sessionStorage.getItem('numelti_notice_v1')") == "1")
-    check("출생연도 드롭다운", 'data-field="birthYear"' in h and "2007년생" in h and "1986년생" in h, h[:200])
-    check("나이 숫자 입력은 사라짐", 'data-field="age"' not in h)
-    check("회차 선택지", "1월 10일(일)" in h)
-    c.eval("UI.view.form.birthYear = '1998'; UI.render();")
-    check("출생연도 → 나이 힌트", "한국 나이 29살로 접수돼요" in html_of(c), html_of(c)[:200])
-    run(c, "mode", **{"data-mode": "intro"})
+    check("진행 카운터 1/5", '<span class="steps-count"><b>1</b>/5</span>' in h, h[:500])
+    check("진행 바 20%", 'class="steps-bar"><i style="width:20%"></i>' in h, h[:600])
+    check("← 홈으로 버튼", 'data-act="apply-home"' in h and "← 홈으로" in h)
+    check("1단계에서는 이전 비활성", 'data-act="apply-prev" disabled' in h, h[h.find("step-nav"):][:200])
+    check("이름·전화번호 입력칸", 'data-field="phone"' in h and "하이픈 없이 숫자만" in h)
+    run(c, "apply-home")
+    check("홈으로 → 소개 탭", "다가오는 일정" in html_of(c), html_of(c)[:200])
     run(c, "mode", **{"data-mode": "apply"})
-    check("세션에서는 바로 폼", 'data-field="name"' in html_of(c) and "확인했습니다" not in html_of(c))
-    c.eval("""UI.view.form = {name:'홍길동', gender:'M', birthYear:'1996', phone:'010-5555-6666',
-      region:'관악구 봉천동', job:'디자이너', mbti:'ENFP', roundId:'r-1', channel:'인스타',
-      intro:'반갑습니다', hobbies:'러닝', ideal:'밝은 사람', allergies:'없음', avoidNote:'',
-      privacy:true, refund:true, media:false};""")
-    run(c, "apply-submit")
+    check("돌아오면 스텝 유지", "STEP 1" in html_of(c))
+
+    print("\n[STEP 1 — 이름 · 휴대폰 번호 확인 → SMS 인증]")
+    field(c, "name", "홍길동")
+    field(c, "phone", "010-1234-5678")
+    check("번호는 숫자만 저장", js(c, "UI.view.apply.phone") == "01012345678", js(c, "UI.view.apply.phone"))
+    run(c, "apply-next")
     h = html_of(c)
-    check("완료 카드", "신청이 접수됐어요" in h, h[:200])
-    check("DB 에 저장됨", js(c, "__mock.db.applications.length") == 10, js(c, "__mock.db.applications.length"))
-    row = js(c, "__mock.db.applications.slice(-1)[0]")
-    check("저장된 값(이름·MBTI·라운드)", row["name"] == "홍길동" and row["mbti"] == "ENFP" and row["round_id"] == "r-1", row)
-    expect_age = js(c, "Core.util.ageFromBirthYear(1996)")
-    check("출생연도 → 기존 age 로 저장", row["age"] == expect_age, (row.get("age"), expect_age))
+    check("핸드폰 번호 확인 모달", "핸드폰 번호 확인" in h and "입력하신 번호가 본인 번호가 맞는지 확인해주세요" in h, h[:400])
+    check("번호 표시 010-1234-5678", "010-1234-5678" in h, h[:600])
+    check("다시 확인 · 맞습니다", "다시 확인" in h and "맞습니다" in h)
+    check("아직 스텝 1", js(c, "UI.view.applyStep") == 1)
+    run(c, "phone-confirm-close")
+    check("다시 확인 → 모달 닫힘", js(c, "UI.view.modal") is None and "핸드폰 번호 확인" not in html_of(c))
+
+    field(c, "phone", "")
+    run(c, "apply-next")
+    h = html_of(c)
+    check("번호 없으면 안내", "휴대폰 번호를 정확히 입력해 주세요" in h and js(c, "UI.view.modal") is None, h[:300])
+    field(c, "phone", "01012345678")
+
+    run(c, "phone-confirm-ok")
+    check("맞습니다 → 전화번호 인증 모달", "전화번호 인증" in html_of(c) and "인증번호 받기" in html_of(c), html_of(c)[:400])
+    check("reCAPTCHA 자리", 'id="recaptcha-container"' in html_of(c))
+    run(c, "sms-send")
+    h = html_of(c)
+    check("발송 후 재전송 59초", "재전송 59초" in h, h[h.find("sms-modal"):][:600])
+    check("6자리 입력칸", 'data-field="smsCode"' in h and "6자리 인증번호" in h)
+    check("인증 확인 버튼", 'data-act="sms-confirm"' in h and "인증 확인" in h)
+    check("mock 으로 문자 발송", js(c, "window.__NUMELTI_MOCK_SMS__.sent.length") == 1,
+          js(c, "window.__NUMELTI_MOCK_SMS__.sent"))
+    check("E.164 로 변환", js(c, "window.__NUMELTI_MOCK_SMS__.sent[0].phone") == "+821012345678",
+          js(c, "window.__NUMELTI_MOCK_SMS__.sent"))
+
+    run(c, "sms-send")
+    check("재전송 대기 중에는 막힘", "잠시 후 다시 보낼 수 있어요" in html_of(c), html_of(c)[-400:])
+    check("문자는 한 번만", js(c, "window.__NUMELTI_MOCK_SMS__.sent.length") == 1)
+
+    set_sms_code(c, "000000")
+    run(c, "sms-confirm")
+    check("틀린 인증번호 안내", "인증번호가 맞지 않아요" in html_of(c), html_of(c)[-400:])
+    check("아직 미인증", js(c, "UI.view.apply.phoneVerified") is False)
+    set_sms_code(c, "123456")
+    run(c, "sms-confirm")
+    h = html_of(c)
+    check("인증 완료 배지", "✓ 전화번호 인증이 완료되었습니다." in h, h[:500])
+    check("모달 닫힘", js(c, "UI.view.modal") is None)
+    check("인증 상태 저장", js(c, "UI.view.apply.phoneVerified") is True)
+
+    print("\n[STEP 1 — 발송 실패 · 재전송 타이머]")
+    run(c, "phone-reset")
+    check("번호 변경 → 미인증", js(c, "UI.view.apply.phoneVerified") is False)
+    run(c, "apply-next")
+    run(c, "phone-confirm-ok")
+    c.eval("window.__NUMELTI_MOCK_SMS__.failSend = 'auth/too-many-requests';")
+    run(c, "sms-send")
+    check("발송 실패 한글 안내", "인증 요청이 너무 많아요" in html_of(c), html_of(c)[-400:])
+    check("실패 후에도 재시도 가능", js(c, "UI.view.sms.sent") is False)
+    c.eval("window.__NUMELTI_MOCK_SMS__.failSend = null;")
+    run(c, "sms-send")
+    check("재시도 성공", js(c, "UI.view.sms.sent") is True and "재전송 59초" in html_of(c))
+    c.eval("UI.view.sms.left = 0; UI.render();")
+    run(c, "sms-send")
+    check("타이머가 0이면 다시 받기", js(c, "window.__NUMELTI_MOCK_SMS__.sent.length") == 3,
+          js(c, "window.__NUMELTI_MOCK_SMS__.sent.length"))
+    set_sms_code(c, "123456")
+    run(c, "sms-confirm")
+    check("다시 인증 완료", js(c, "UI.view.apply.phoneVerified") is True)
+
+    print("\n[STEP 2 — 성별 · 출생연도 · 인스타 팔로우]")
+    run(c, "apply-next")
+    h = html_of(c)
+    check("스텝 2", "STEP 2" in h and '<span class="steps-count"><b>2</b>/5</span>' in h, h[:400])
+    check("진행 바 40%", 'style="width:40%"' in h)
+    check("성별 여자·남자", 'data-act="gender" data-val="F"' in h and 'data-act="gender" data-val="M"' in h,
+          h[h.find("성별"):][:300])
+    check("출생연도 입력", 'data-field="birthYear"' in h and "1986~2007년생만 신청할 수 있어요" in h, h[:800])
+    check("인스타 팔로우 카드", "누멜티 인스타그램 팔로우는 필수예요" in h)
+    check("인스타 링크 새 탭", 'href="https://www.instagram.com/numelti_official/" target="_blank"' in h,
+          h[h.find("인스타그램 열기") - 200:][:300])
+    run(c, "apply-next")
+    check("성별 없으면 막힘", "성별을 선택해 주세요" in html_of(c), html_of(c)[:300])
+    run(c, "gender", **{"data-val": "M"})
+    field(c, "birthYear", "1980")
+    run(c, "apply-next")
+    check("범위 밖 출생연도 막힘", "1986~2007년생만 신청할 수 있어요" in html_of(c), html_of(c)[:300])
+    field(c, "birthYear", "1999")
+    h = html_of(c)
+    check("출생연도 → 나이 힌트", "한국 나이 28살로 접수돼요" in h, h[:400])
+    check("힌트에 범위 안내", "1986~2007년생만" not in h.split("한국 나이")[1][:40], h[:600])
+    run(c, "apply-next")
+    check("인스타 미완료면 막힘", "인스타그램 팔로우를 완료해 주세요" in html_of(c), html_of(c)[:300])
+    run(c, "insta-follow")
+    check("팔로우 토글 완료", "✓ 팔로우 완료했습니다" in html_of(c))
+
+    print("\n[STEP 3 — 날짜 선택 · 출생연도 제한]")
+    c.eval("""
+      __mock.addRound({ id:'r-3', title:'2월 7일 서울대입구 4:4', date:'2027-02-07', time:'15:00',
+        end_time:'17:00', join_code:'NM0207', status:'open', min_birth_year:1990, max_birth_year:2000 });
+      __mock.addRound({ id:'r-4', title:'3월 1일 20대 초반 4:4', date:'2027-03-01', time:'19:00',
+        end_time:'21:00', join_code:'NM0301', status:'open', min_birth_year:2001, max_birth_year:2007 });
+    """)
+    run(c, "reload")
+    run(c, "apply-next")
+    h = html_of(c)
+    check("스텝 3", "STEP 3" in h and '<span class="steps-count"><b>3</b>/5</span>' in h, h[:300])
+    check("일정 문구", "참가 가능한 날짜를 선택해주세요" in h)
+    check("회차 카드 3개(4:4)", h.count('class="pick-card') == 3, h.count('class="pick-card'))
+    check("출생연도 제한 표시", "참가 가능 출생연도 · <b>1990~2000년생</b>" in h, h[h.find("1990"):][:200])
+    check("안 맞는 회차는 선택 불가", "신청하신 출생연도와 맞지 않는 회차예요 (2001~2007년생)" in h,
+          h[h.find("맞지 않는"):][:200])
+    check("불가 배지 1개", h.count("선택 불가") == 1, h.count("선택 불가"))
+    check("나이 보기 카드 유지", 'data-act="round-age"' in h)
+    run(c, "round-pick", **{"data-id": "r-4"})
+    check("불가 회차 클릭 차단", js(c, "UI.view.modal") is None and js(c, "UI.view.apply.roundId") == "",
+          js(c, "UI.view.apply.roundId"))
+    run(c, "round-pick", **{"data-id": "r-1"})
+    h = html_of(c)
+    check("일정 시간 확인 모달", "일정 시간 확인" in h, h[:300])
+    check("주의 문구", "주의! 선택하신 시간은" in h and "19:00 ~ 21:00" in h, h[h.find("주의"):][:220])
+    check("환불 불가 안내", "참가 시간 착오로 인한 날짜변경 및 환불은 불가합니다." in h)
+    run(c, "time-confirm-cancel")
+    check("다른 일정 보기 → 닫힘", js(c, "UI.view.modal") is None)
+    run(c, "round-pick", **{"data-id": "r-1"})
+    run(c, "time-confirm-ok", **{"data-id": "r-1"})
+    h = html_of(c)
+    check("선택 확정", js(c, "UI.view.apply.roundId") == "r-1" and js(c, "UI.view.apply.timeAck") is True)
+    check("선택됨 표시", "✓ 선택됨" in h and "이 일정으로 선택됨" in h, h[:400])
+    run(c, "apply-next")
+    check("스텝 4 로", js(c, "UI.view.applyStep") == 4)
+
+    print("\n[STEP 4 — 프로필 (키 · MBTI 4×4)]")
+    h = html_of(c)
+    check("스텝 4", "STEP 4" in h and '<span class="steps-count"><b>4</b>/5</span>' in h)
+    check("키 입력", 'data-field="height"' in h and "130 ~ 220cm" in h)
+    mbti_btns = re.findall(r'data-act="mbti" data-val="([A-Z]{4})"', h)
+    check("MBTI 16개", len(mbti_btns) == 16, mbti_btns)
+    check("MBTI 4×4 배치", 'class="mbti-grid"' in h and mbti_btns[:4] == ["ISTJ", "ISFJ", "INFJ", "INTJ"], mbti_btns[:4])
+    check("지역·직업·지인회피·알레르기·유입경로",
+          'data-field="region"' in h and 'data-field="job"' in h and 'data-field="avoidNote"' in h
+          and 'data-field="allergies"' in h and 'data-field="channel"' in h)
+    field(c, "height", "129")
+    run(c, "apply-next")
+    check("키 범위 검증", "키는 130~220cm 사이로 입력해 주세요" in html_of(c), html_of(c)[:300])
+    field(c, "height", "175")
+    run(c, "apply-next")
+    check("MBTI 필수", "MBTI를 선택해 주세요" in html_of(c), html_of(c)[:300])
+    run(c, "mbti", **{"data-val": "ENFP"})
+    field(c, "region", "관악구 봉천동")
+    field(c, "job", "디자이너")
+    field(c, "allergies", "없음")
+    run(c, "apply-next")
+    check("스텝 5 로", js(c, "UI.view.applyStep") == 5)
+
+    print("\n[STEP 5 — 본인 사진 3장 업로드]")
+    h = html_of(c)
+    check("스텝 5", "STEP 5" in h and '<span class="steps-count"><b>5</b>/5</span>' in h)
+    check("사진 슬롯 3개", h.count('class="photo-slot') == 3, h.count('class="photo-slot'))
+    check("얼굴 나온 전신 사진", "얼굴 나온 전신 사진" in h)
+    check("얼굴 전면 셀카", "얼굴 전면 셀카" in h)
+    check("본인 표현 사진", "본인 표현 사진" in h)
+    check("file input 3개", h.count('type="file"') == 3)
+    pick_photo(c, "full", "AAAA")
+    h = html_of(c)
+    url_full = js(c, "UI.view.photo.full.url")
+    check("Storage 로 업로드", url_full.startswith(
+        "https://yihssqunojdvnufhsolw.supabase.co/storage/v1/object/public/applicant-photos/applications/"),
+        url_full)
+    check("업로드 기록", js(c, "window.__MOCK_STORAGE__") if False else js(c, "__mock.storage.length") == 1,
+          js(c, "__mock.storage"))
+    check("미리보기 썸네일", 'class="photo-slot done"' in h and "1/3장 올림" in h, h[h.find("photo-grid"):][:400])
+    check("지우기 버튼", 'data-act="photo-clear" data-slot="full"' in h)
+    pick_photo(c, "face")
+    check("2장째 업로드", js(c, "__mock.storage.length") == 2, js(c, "__mock.storage.length"))
+
+    print("\n[사진 — 버킷 없음(DataURL 폴백)]")
+    c.eval("__mock.setMissingBucket(true);")
+    pick_photo(c, "express")
+    h = html_of(c)
+    check("폴백 URL 은 DataURL", js(c, "UI.view.photo.express.url").startswith("data:image/jpeg;base64,"),
+          js(c, "UI.view.photo.express.url")[:60])
+    check("폴백 표시", js(c, "UI.view.photo.express.fallback") is True and "저장소 미설정" in h, h[:400])
+    check("버킷 없으면 저장 안 됨", js(c, "__mock.storage.length") == 2)
+    c.eval("__mock.setMissingBucket(false);")
+    pick_photo(c, "express")
+    check("버킷 복구 후 업로드", js(c, "__mock.storage.length") == 3 and
+          js(c, "UI.view.photo.express.fallback") is False, js(c, "UI.view.photo.express"))
+
+    print("\n[STEP 5 — 한 줄 이상형 · 신청 이유 · 동의]")
+    check("이상형 안내", "한 줄 이상형" in h and "5자 이상 25자 이하" in h)
+    field(c, "ideal", "좋은사람")
+    c.eval("UI.render()")
+    h = html_of(c)
+    check("글자수 카운터", "<span data-ideal-count>4</span>/25" in h, h[h.find("data-ideal-count") - 60:][:160])
+    run(c, "apply-next")
+    check("5자 미만 막힘", "한 줄 이상형을 5자 이상 적어 주세요" in html_of(c), html_of(c)[:300])
+    field(c, "ideal", "가" * 26)
+    run(c, "apply-next")
+    check("25자 초과 막힘", "한 줄 이상형은 25자까지" in html_of(c), html_of(c)[:300])
+    field(c, "ideal", "대화가 잘 통하는 사람")
+    field(c, "whyApply", "술 없이 편하게 이야기할 수 있어서 좋았어요.")
+    c.eval("UI.render()")
+    h = html_of(c)
+    check("카운터 갱신", "<span data-ideal-count>12</span>/25" in h, h[h.find("data-ideal-count") - 60:][:160])
+    run(c, "apply-next")
+    check("개인정보 동의 필요", "개인정보 수집·이용 동의가 필요합니다" in html_of(c), html_of(c)[:300])
+    field(c, "privacy", "", kind="checkbox", checked=True)
+    run(c, "apply-next")
+    check("환불 동의 필요", "환불 규정 동의가 필요합니다" in html_of(c), html_of(c)[:300])
+    field(c, "refund", "", kind="checkbox", checked=True)
+    run(c, "apply-next")
+    h = html_of(c)
+    check("완료 카드", "신청이 접수됐어요" in h, h[:300])
+    check("전화 인증 표시", "✓ 인증 완료" in h, h[:600])
+    check("키·이상형 표시", "175cm" in h and "대화가 잘 통하는 사람" in h, h[:800])
+    check("사진 3장 접수", "3장 접수" in h)
     check("계좌 = 국민은행 실제 계좌", "국민은행 250537-04-008302 · 예금주 길홍우(뜨물)" in h, h[h.find("acct"):][:160])
     check("예시 계좌 문구 없음", "예시 계좌" not in h and "토스뱅크" not in h)
     check("입금자명 안내", "홍길동" in h and "입금자명" in h)
     check("환불 규정", "참가비 100% 환불" in h)
     check("입장 안내", "이름 + 휴대폰 뒷 4자리" in h)
 
-    print("\n[중복 신청 차단 · 출생연도 필수]")
+    row = js(c, "__mock.db.applications.slice(-1)[0]")
+    check("DB 저장 — 이름·성별·MBTI", row["name"] == "홍길동" and row["gender"] == "M" and row["mbti"] == "ENFP", row)
+    check("DB 저장 — 숫자만 번호", row["phone"] == "01012345678", row.get("phone"))
+    expect_age = js(c, "Core.util.ageFromBirthYear(1999)")
+    check("DB 저장 — 출생연도→나이", row["age"] == expect_age, (row.get("age"), expect_age))
+    check("DB 저장 — 키", row["height"] == 175, row.get("height"))
+    check("DB 저장 — 신청 이유", row["why_apply"].startswith("술 없이"), row.get("why_apply"))
+    check("DB 저장 — 사진 3장 URL", len(row["photo_urls"]) == 3 and
+          row["photo_urls"][0].startswith("https://"), row.get("photo_urls"))
+    check("DB 저장 — 전화 인증", row["phone_verified"] is True, row.get("phone_verified"))
+    check("기존 회차 신청 수", js(c, "__mock.db.applications.filter(function(a){return a.round_id==='r-1';}).length") == 10,
+          js(c, "__mock.db.applications.filter(function(a){return a.round_id==='r-1';}).length"))
+
+    print("\n[예전 스키마(step-upgrade.sql 미실행) 폴백]")
+    c.eval("__mock.setMissingColumns(true);")
+    apply_state(c, name="김새칸", phone="01077778888", phoneVerified=True, gender="F", birthYear="1997",
+                instaFollow=True, roundId="r-1", height="165", mbti="ISFJ", region="동작구", job="간호사",
+                ideal="웃음이 예쁜 사람", whyApply="친구 추천", privacy=True, refund=True)
+    c.eval("UI.view.applyStep = 5; Object.keys(UI.view.photo).forEach(function(k){ UI.view.photo[k] = {url:'data:image/jpeg;base64,AAAA', thumb:'data:image/jpeg;base64,AAAA', uploading:false, error:'', fallback:true}; }); UI.render();")
+    run(c, "apply-next")
+    h = html_of(c)
+    check("새 칸 없이도 접수", "신청이 접수됐어요" in h, h[:300])
+    slim = js(c, "__mock.db.applications.slice(-1)[0]")
+    check("예전 스키마 행 저장", slim["name"] == "김새칸" and "height" not in slim, slim)
+    c.eval("__mock.setMissingColumns(false);")
+
+    print("\n[중복 신청 · 1:1 흐름]")
     run(c, "apply-again")
-    c.eval("""UI.view.form = {name:'홍길동', gender:'M', phone:'010-5555-6666',
-      region:'', job:'', mbti:'', roundId:'r-1', channel:'인스타', intro:'또 신청',
-      hobbies:'', ideal:'', allergies:'', avoidNote:'', privacy:true, refund:true, media:false};""")
-    run(c, "apply-submit")
-    check("출생연도 없으면 막힘", "출생연도를 선택해 주세요" in html_of(c), html_of(c)[:200])
-    check("출생연도 없으면 저장 안 됨", js(c, "__mock.db.applications.length") == 10)
-    c.eval("UI.view.form.birthYear = '1996'; UI.view.formError = ''; UI.render();")
-    run(c, "apply-submit")
-    check("같은 번호 재신청 차단", "이미 같은 회차에 신청된 번호" in html_of(c), html_of(c)[:200])
-    check("중복은 저장 안 됨", js(c, "__mock.db.applications.length") == 10)
+    check("추가 신청 → 스텝 1", "STEP 1" in html_of(c) and js(c, "UI.view.applyStep") == 1)
+    apply_state(c, name="홍길동", phone="01012345678", phoneVerified=True, gender="M", birthYear="1999",
+                instaFollow=True, roundId="r-1", height="175", mbti="ENFP", ideal="대화가 잘 통하는 사람",
+                privacy=True, refund=True)
+    c.eval("Object.keys(UI.view.photo).forEach(function(k){ UI.view.photo[k] = {url:'https://x/y.jpg', thumb:'https://x/y.jpg', uploading:false, error:'', fallback:false}; }); UI.view.applyStep = 5; UI.render();")
+    before = js(c, "__mock.db.applications.length")
+    run(c, "apply-next")
+    check("같은 번호 재신청 차단", "이미 같은 회차에 신청된 번호" in html_of(c), html_of(c)[:300])
+    check("중복은 저장 안 됨", js(c, "__mock.db.applications.length") == before)
+
+    run(c, "apply-again")
+    run(c, "tab", **{"data-tab": "11"})
+    apply_state(c, name="촬영희망", phone="01033334444", phoneVerified=True, gender="F", birthYear="1998",
+                instaFollow=True, roundId="r-2", height="162", mbti="INFJ", ideal="조용한 대화 좋아해요",
+                whyApply="유튜브를 보고", privacy=True, media=False)
+    c.eval("Object.keys(UI.view.photo).forEach(function(k){ UI.view.photo[k] = {url:'https://x/c.jpg', thumb:'https://x/c.jpg', uploading:false, error:'', fallback:false}; }); UI.view.applyStep = 5; UI.render();")
+    h = html_of(c)
+    check("1:1 은 환불 동의 없음", "참가비 및 환불 규정에 동의합니다" not in h, h[:400])
+    check("1:1 초상권 동의 있음", "초상권 · 2차 편집" in h)
+    run(c, "apply-next")
+    check("1:1 초상권 동의 필요", "1:1 촬영은 초상권·2차 편집 동의가 필요합니다" in html_of(c), html_of(c)[:300])
+    field(c, "media", "", kind="checkbox", checked=True)
+    run(c, "apply-next")
+    h = html_of(c)
+    check("1:1 완료 카드", "신청이 접수됐어요" in h and "촬영 콘텐츠는 참가비가 없어요" in h, h[:400])
+    eleven = js(c, "__mock.db.applications.slice(-1)[0]")
+    check("1:1 행 저장", eleven["type"] == "11" and eleven["round_id"] == "r-2", eleven.get("type"))
 
     print("\n[입장 — 시작 30분 전이면 신청 확인 카드]")
     c.eval("__mock.setNow(new Date(2027,0,5,12,0).getTime());")
@@ -405,18 +688,32 @@ def main():
     run(c, "admin-login")
     h = html_of(c)
     check("로그인 성공 → 대시보드", "운영자 모드" in h and "입장 제어" in h, h[:300])
-    check("신청자 수 표시", "신청자 10" in h, h[:400])
+    check("신청자 수 표시", "신청자 11" in h, h[:400])
     check("access_token 세션 저장", "access_token" in c.eval("sessionStorage.getItem('numelti_admin_v1') || ''"))
     tabs = nav_items(c)
     check("로그인 후 운영자 탭", [t[1] for t in tabs][-1] == "운영자", tabs)
 
-    print("\n[운영자 — 신청자 관리]")
+    print("\n[운영자 — 신청자 관리 (사진 · 키 · 이상형 · 인증)]")
     run(c, "admin-tab", **{"data-tab": "apps"})
     h = html_of(c)
     check("신청자 개인정보", "이준호" in h and "010-1000-0002" in h)
     check("MBTI 표시", "ENFJ" in h)
     check("신청자 목록에 출생연도", js(c, "Core.util.birthYearLabel(30)") + " (30세)" in h, h[:400])
     check("입금 체크박스", 'data-act="admin-paid"' in h)
+    check("전화 인증 표시", "✓ 인증" in h and "미인증" in h, h[:600])
+    check("사진 썸네일", 'class="thumb"' in h and 'data-act="admin-photo"' in h, h[:600])
+    check("키 · 이상형 · 이유", "175cm" in h and "이상형: 대화가 잘 통하는 사람" in h and "이유: 술 없이" in h,
+          h[h.find("175cm") - 100:][:400])
+    app_new = js(c, "__mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].id")
+    run(c, "admin-photo", **{"data-id": app_new, "data-i": "0"})
+    h = html_of(c)
+    check("사진 크게 보기", "photo-viewer" in h and "얼굴 나온 전신 사진" in h, h[:400])
+    check("사진 3장 전환 버튼", h.count('data-act="photo-view-at"') == 3, h.count('data-act="photo-view-at"'))
+    run(c, "photo-view-at", **{"data-i": "2"})
+    check("3번째 사진으로 전환", js(c, "UI.view.photoView.i") == 2)
+    run(c, "photo-view-close")
+    check("사진 모달 닫힘", js(c, "UI.view.photoView") is None)
+
     c.eval("__mock.db.applications.filter(function(a){return a.id==='a-wait';})[0].avoid_note='정하윤 이름 겹침';")
     run(c, "admin-refresh")
     check("회피 충돌 배너", "회피 충돌" in html_of(c) and "대기자 ↔ 정하윤" in html_of(c), html_of(c)[:500])
@@ -447,7 +744,7 @@ def main():
     check("2차 연결 표", "2차 연결" in h and "수락 완료" in h, h[:200])
     check("남2 & 여3 쌍방 매칭 표기", "쌍방 매칭 2쌍" in h, h[h.find("match-summary"):][:200])
 
-    print("\n[운영자 — QR · CSV · 회차 생성]")
+    print("\n[운영자 — QR · CSV · 회차 생성/수정]")
     run(c, "admin-tab", **{"data-tab": "place"})
     h = html_of(c)
     check("공통 입장 코드", "NM0110" in h)
@@ -455,11 +752,30 @@ def main():
     run(c, "admin-qr", **{"data-id": "r-1"})
     check("QR 크게보기", "공통 입장 QR" in html_of(c))
     run(c, "admin-qr-close", **{"data-next": "1"})
-    c.eval("UI.view.roundForm = {title:'2월 14일 서울대입구 4:4', type:'44', date:'2027-02-14', time:'19:00', endTime:'21:00', place:'모임공간', fee:30000}; UI.view.adminNewRound = true;")
+    run(c, "admin-tab", **{"data-tab": "rounds"})
+    h = html_of(c)
+    check("회차에 출생연도 제한 표시", "참가 가능 출생연도" in h and "제한 없음 (전체)" in h, h[:600])
+    run(c, "admin-round", **{"data-id": "r-3"})
+    check("제한 있는 회차 표시", "1990~2000년생" in html_of(c), html_of(c)[:600])
+    run(c, "admin-round", **{"data-id": "r-1"})
+    run(c, "admin-newround")
+    h = html_of(c)
+    check("새 회차 폼에 제한 입력", 'data-field="minBirthYear"' in h and 'data-field="maxBirthYear"' in h, h[:400])
+    c.eval("UI.view.roundForm = {title:'2월 14일 서울대입구 4:4', type:'44', date:'2027-02-14', time:'19:00', endTime:'21:00', place:'모임공간', fee:30000, minBirthYear:'1995', maxBirthYear:'2002'}; UI.render();")
     run(c, "admin-createround")
-    check("회차 생성이 DB 반영", js(c, "__mock.db.rounds.length") == 3, js(c, "__mock.db.rounds.length"))
-    created = js(c, "__mock.db.rounds[2]")
+    created = js(c, "__mock.db.rounds.slice(-1)[0]")
+    check("회차 생성이 DB 반영", js(c, "__mock.db.rounds.length") == 5, js(c, "__mock.db.rounds.length"))
     check("생성된 회차 값", created["title"] == "2월 14일 서울대입구 4:4" and created["join_code"], created)
+    check("생성된 출생연도 제한", created["min_birth_year"] == 1995 and created["max_birth_year"] == 2002, created)
+
+    run(c, "admin-round", **{"data-id": "r-1"})
+    run(c, "admin-editround", **{"data-id": "r-1"})
+    h = html_of(c)
+    check("수정 폼에 기존 값", 'value="1월 10일 서울대입구 4:4"' in h, h[:600])
+    c.eval("UI.view.roundForm.maxBirthYear = '2001'; UI.render();")
+    run(c, "admin-saveround")
+    r1 = js(c, "__mock.db.rounds.filter(function(r){return r.id==='r-1';})[0]")
+    check("회차 수정이 DB 반영", r1["max_birth_year"] == 2001, r1)
     run(c, "admin-csv", **{"data-id": "r-1"})
     check("CSV 복사 토스트", "CSV" in html_of(c), html_of(c)[-200:])
 
@@ -484,6 +800,12 @@ def main():
     check("프로토타입 계좌 없음", "토스뱅크" not in raw and "예시 계좌" not in raw)
     check("PROTOTYPE 바 없음", "PROTOTYPE" not in raw)
     check("Supabase 주소 포함", "yihssqunojdvnufhsolw.supabase.co" in raw)
+    check("Firebase 프로젝트 포함", "projectId: 'numelti-dating'" in raw and "numelti-dating.firebaseapp.com" in raw,
+          raw[raw.find("numelti-dating.firebaseapp"):][:80])
+    check("Firebase SDK CDN 포함", "https://www.gstatic.com/firebasejs/" in raw)
+    check("Storage 버킷 이름 포함", "applicant-photos" in raw)
+    check("SMS 모듈 포함", "var SMS = (function ()" in raw and "RecaptchaVerifier" in raw)
+    check("테스트 대역은 window 플래그로만", "__NUMELTI_MOCK_SMS__" in raw and "mock" in raw)
 
     print(f"\n결과: {passed} 통과 / {failed} 실패")
     return 1 if failed else 0

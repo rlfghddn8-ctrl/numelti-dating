@@ -180,6 +180,22 @@ def main():
         else:
             print("  ok   빈 상태 안내 (SQL 미실행 폴백)")
 
+    # 5단계 신청서 화면이 실제 데이터로 그려지는지 (참가 안내 → 스텝 1)
+    c.eval("UI.view.applyNoticeAck = true; UI.go('apply'); UI.render();")
+    step1 = c.eval("document.getElementById('app').innerHTML")
+    for needle, label in [("STEP 1", "스텝 1 헤더"), ('data-field="phone"', "전화번호 입력"),
+                          ("<b>1</b>/5", "1/5 진행 바"), ("본인 확인을 위해 문자 인증", "문자 인증 안내")]:
+        if needle in step1:
+            print("  ok   신청서 —", label)
+        else:
+            ok = False
+            print("  FAIL 신청서 —", label)
+    if "var SMS = (function" not in html or "applicant-photos" not in html:
+        ok = False
+        print("  FAIL 모듈(SMS · Storage) 포함")
+    else:
+        print("  ok   모듈(SMS · Storage) 포함")
+
     # 실DB 참가자 조회 → 입장 폼 되돌림
     c.eval("UI.go('vote'); UI.view.entryRoundId = " + json.dumps(rounds[0]["id"] if rounds else "x") +
            "; UI.view.entryName = '없는사람'; UI.view.entryPhone = '0000'; UI.actions['entry-common']();")

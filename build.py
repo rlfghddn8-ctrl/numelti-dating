@@ -28,6 +28,8 @@ def main():
         "/*__HERO__*/": hero_js(),
         "/*__QR__*/": read("qr.js"),
         "/*__API__*/": read("api.js"),
+        "/*__SMS__*/": read("sms.js"),
+        "/*__PHOTO__*/": read("photo.js"),
         "/*__CORE__*/": read("core.js"),
         "/*__UI__*/": read("ui.js"),
     }

@@ -552,3 +552,162 @@ table.tbl select { border: 1px solid var(--line); border-radius: 9px; padding: 5
 .pay-check { justify-content: center; }
 .pay-check input { margin-top: 0; }
 table.tbl td:has(.pay-check) { width: 46px; }
+
+/* ============================================================
+   5단계 신청서 (스텝 폼)
+   ============================================================ */
+.steps { margin-bottom: 16px; }
+.steps-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.steps-home {
+  border: 0; background: transparent; padding: 4px 2px; cursor: pointer;
+  font-size: 12.5px; font-weight: 800; color: var(--ink-3);
+}
+.steps-home:hover { color: var(--brown); }
+.steps-count { font-size: 12.5px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.steps-count b { font-size: 15px; color: var(--brown); }
+.steps-bar { height: 7px; border-radius: 999px; background: var(--chip-2); overflow: hidden; margin-top: 8px; }
+.steps-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #C79A6B, var(--brown)); transition: width .3s ease; }
+.steps-labels { display: flex; gap: 4px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+.steps-labels::-webkit-scrollbar { display: none; }
+.step-label {
+  flex: 1 0 auto; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  font-size: 11px; font-weight: 800; color: var(--muted);
+}
+.step-label i {
+  font-style: normal; width: 15px; height: 15px; border-radius: 50%;
+  display: inline-grid; place-items: center; font-size: 9px;
+  background: var(--chip-2); color: var(--ink-3);
+}
+.step-label.on { color: var(--brown); }
+.step-label.on i { background: var(--brown); color: #fff; }
+.step-label.done { color: var(--ok); }
+.step-label.done i { background: var(--ok-soft); color: var(--ok); }
+
+.step-card { padding: 24px 22px; }
+.step-head { margin-bottom: 4px; }
+.step-kicker { font-size: 10.5px; font-weight: 800; letter-spacing: .12em; color: var(--caramel); }
+.step-title { font-size: 21px; letter-spacing: -0.04em; margin-top: 6px; line-height: 1.4; }
+.step-sub { color: var(--ink-3); font-size: 13px; margin-top: 6px; }
+.step-nav { display: flex; gap: 8px; margin-top: 16px; }
+.step-nav .btn { padding: 15px 20px; font-size: 15px; }
+.step-nav .btn.ghost { flex: 0 0 84px; }
+
+.verify-badge {
+  margin-top: 16px; background: var(--ok-soft); color: var(--ok); border: 1px solid #D7E6DC;
+  border-radius: var(--r-sm); padding: 12px 14px; font-size: 13px; font-weight: 800; text-align: center;
+}
+.verify-note {
+  margin-top: 16px; background: var(--chip); border-radius: var(--r-sm);
+  padding: 12px 14px; font-size: 12px; color: var(--ink-3); line-height: 1.7;
+}
+.hint.bad { color: var(--danger); font-weight: 700; }
+
+/* 인스타 팔로우 필수 카드 */
+.insta-card {
+  margin-top: 18px; border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 16px; display: grid; grid-template-columns: 40px 1fr; gap: 12px;
+  background: #FFFDF9;
+}
+.insta-card.done { border-color: #D7E6DC; background: #FBFDFB; }
+.insta-ico {
+  width: 40px; height: 40px; border-radius: 50%; background: var(--chip);
+  display: grid; place-items: center; font-size: 18px;
+}
+.insta-body b { display: block; font-size: 14px; }
+.insta-body p { font-size: 12.5px; color: var(--ink-3); margin-top: 4px; line-height: 1.7; }
+.insta-body .btn { margin-top: 10px; }
+.follow-toggle {
+  grid-column: 1 / -1; width: 100%; border: 1px solid var(--line); background: #fff;
+  border-radius: 999px; padding: 12px; font-size: 13.5px; font-weight: 800; color: var(--ink-3);
+}
+.follow-toggle.on { border-color: var(--brown); background: var(--chip); color: var(--brown); }
+
+/* 회차 선택 카드 */
+.pick-card {
+  margin-top: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 18px; transition: .16s;
+}
+.pick-card[data-act] { cursor: pointer; }
+.pick-card[data-act]:hover { border-color: #DCCCB8; box-shadow: var(--shadow); }
+.pick-card.on { border-color: var(--brown); box-shadow: 0 0 0 3px #F1E7DA; }
+.pick-card.off { background: #FBFAF8; opacity: .92; }
+.pick-badge { border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+.pick-badge.on { background: var(--brown); color: #fff; }
+.pick-badge.off { background: #EFEBE6; color: #8E8378; }
+.pick-card .rc-btn { margin-top: 4px; }
+.pick-card .rc-btn.on { background: var(--chip); color: var(--brown); }
+.off-note {
+  margin-top: 12px; background: var(--danger-soft); color: var(--danger);
+  border-radius: var(--r-sm); padding: 10px 12px; font-size: 12.5px; font-weight: 800; text-align: center;
+}
+
+/* MBTI 4×4 */
+.mbti-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.mbti-opt {
+  border: 1px solid var(--line); background: #fff; border-radius: 12px;
+  padding: 11px 2px; font-size: 12.5px; font-weight: 800; color: var(--ink-3); letter-spacing: -0.01em;
+}
+.mbti-opt:hover { border-color: var(--caramel); }
+.mbti-opt.on { border-color: var(--brown); background: var(--chip); color: var(--brown); box-shadow: 0 0 0 3px #F1E7DA; }
+
+/* 본인 사진 3장 */
+.photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+@media (max-width: 420px) { .photo-grid { grid-template-columns: 1fr 1fr 1fr; } }
+.photo-slot { position: relative; }
+.photo-slot .ph-pick { display: block; cursor: pointer; }
+.photo-slot .ph-pick input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.photo-slot .ph-pick > img,
+.photo-slot .ph-empty, .photo-slot .ph-loading {
+  width: 100%; aspect-ratio: 3 / 4; border-radius: 16px; object-fit: cover;
+  border: 1px dashed var(--line); background: var(--bg-soft);
+  display: grid; place-items: center; text-align: center;
+  font-size: 11.5px; font-weight: 800; color: var(--muted); line-height: 1.5; padding: 8px;
+}
+.photo-slot .ph-pick > img { border-style: solid; padding: 0; }
+.photo-slot.done .ph-pick > img { border-color: var(--brown); }
+.photo-slot.bad .ph-empty { border-color: #EFCFC8; background: var(--danger-soft); color: var(--danger); }
+.ph-empty .ph-plus { display: block; font-size: 20px; line-height: 1; margin-bottom: 4px; }
+.ph-cap { margin-top: 6px; font-size: 11px; font-weight: 800; color: var(--ink-2); text-align: center; }
+.ph-err { margin-top: 4px; font-size: 10.5px; color: var(--danger); font-weight: 700; text-align: center; }
+.ph-warn { margin-top: 4px; font-size: 10px; color: var(--warn); font-weight: 700; text-align: center; }
+.ph-del {
+  position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%;
+  border: 0; background: rgba(42, 28, 18, .72); color: #fff; font-size: 13px; line-height: 1;
+  display: grid; place-items: center; padding: 0;
+}
+
+/* 휴대폰 확인 · SMS 인증 모달 */
+.phone-confirm .phone-big {
+  margin: 16px auto 8px; font-size: 25px; font-weight: 800; letter-spacing: .02em; color: var(--brown);
+  font-variant-numeric: tabular-nums;
+}
+.modal.sms-modal { text-align: left; }
+.modal.sms-modal h3 { text-align: center; }
+.modal.sms-modal > p.small { text-align: center; }
+.recaptcha-box { display: flex; justify-content: center; margin: 14px 0 4px; min-height: 0; }
+.code-field input {
+  width: 100%; text-align: center; letter-spacing: .34em; font-size: 22px; font-weight: 800;
+  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 13px 10px; outline: none;
+}
+.code-field input:focus { border-color: var(--caramel); box-shadow: 0 0 0 3px #F4E9DE; }
+.warn-box {
+  background: var(--warn-soft); color: #7A5316; border-radius: var(--r-sm);
+  padding: 13px 14px; font-size: 12.5px; line-height: 1.75; text-align: left;
+}
+.warn-box b { color: #6B4710; }
+
+/* 운영자: 신청자 사진 썸네일 */
+.thumb-row { display: flex; gap: 4px; }
+.thumb {
+  width: 34px; height: 44px; border-radius: 8px; overflow: hidden; padding: 0;
+  border: 1px solid var(--line); background: var(--chip); cursor: zoom-in;
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.modal.photo-viewer { text-align: center; width: min(560px, 100%); }
+.pv-img { margin-top: 14px; background: var(--bg-soft); border-radius: 16px; overflow: hidden; }
+.pv-img img { width: 100%; max-height: 62vh; object-fit: contain; }
+.pv-dot {
+  width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line);
+  background: #fff; font-size: 12px; font-weight: 800; color: var(--ink-3);
+}
+.pv-dot.on { background: var(--brown); border-color: var(--brown); color: #fff; }

@@ -25,6 +25,8 @@ create table if not exists public.rounds (
   entry_lock text not null default 'open', -- open | locked
   strict_roster boolean not null default true,
   join_code text not null,
+  min_birth_year integer, -- 참가 가능 최소 출생연도 (비우면 전체)
+  max_birth_year integer, -- 참가 가능 최대 출생연도 (비우면 전체)
   created_at timestamptz not null default now()
 );
 
@@ -53,6 +55,10 @@ create table if not exists public.applications (
   confirmed boolean not null default false,
   number integer, -- 1..4
   memo text not null default '',
+  height integer,                               -- 키(cm) · 5단계 신청서
+  why_apply text not null default '',           -- 신청 이유
+  photo_urls jsonb not null default '[]'::jsonb,-- 본인 사진 3장 URL
+  phone_verified boolean not null default false,-- SMS 인증 여부
   created_at timestamptz not null default now()
 );
 
@@ -75,8 +81,14 @@ create table if not exists public.interests (
   unique (round_id, from_id, to_id)
 );
 
--- 이미 만들어져 있는 테이블에 note 칸이 없으면 보충한다
+-- 이미 만들어져 있는 테이블에 없으면 보충한다 (5단계 신청서 업그레이드 포함)
 alter table public.rounds add column if not exists note text not null default '';
+alter table public.rounds add column if not exists min_birth_year integer;
+alter table public.rounds add column if not exists max_birth_year integer;
+alter table public.applications add column if not exists height integer;
+alter table public.applications add column if not exists why_apply text not null default '';
+alter table public.applications add column if not exists photo_urls jsonb not null default '[]'::jsonb;
+alter table public.applications add column if not exists phone_verified boolean not null default false;
 
 -- 2. RLS(Row Level Security) — 개인정보 보호
 alter table public.rounds enable row level security;
@@ -343,6 +355,30 @@ grant select, insert, update, delete on public.applications to authenticated;
 
 grant select, insert, update, delete on public.votes to authenticated;
 grant select, insert, update, delete on public.interests to authenticated;
+
+-- 10-1. Storage — 본인 사진 3장 (applicant-photos 버킷)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('applicant-photos', 'applicant-photos', true, 5242880,
+        array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'])
+on conflict (id) do update
+  set public = true,
+      file_size_limit = 5242880,
+      allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+
+drop policy if exists "applicant_photos_insert" on storage.objects;
+create policy "applicant_photos_insert" on storage.objects
+  for insert to anon, authenticated
+  with check (bucket_id = 'applicant-photos');
+
+drop policy if exists "applicant_photos_select" on storage.objects;
+create policy "applicant_photos_select" on storage.objects
+  for select to anon, authenticated
+  using (bucket_id = 'applicant-photos');
+
+drop policy if exists "applicant_photos_admin_delete" on storage.objects;
+create policy "applicant_photos_admin_delete" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'applicant-photos');
 
 -- 11. 샘플 회차가 필요하면 아래 주석을 풀고 실행하세요. 운영자 화면에서 직접 만들어도 됩니다.
 -- insert into public.rounds (id, type, title, date, time, end_time, place, note, fee, status, entry_lock, strict_roster, join_code)

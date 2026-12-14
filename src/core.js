@@ -328,10 +328,26 @@ var Core = (function () {
     var name = String(data.name || '').trim();
     var phone = String(data.phone || '').trim();
     if (!name) return { ok: false, reason: '이름을 입력해 주세요', field: 'name' };
+    if (data.phoneVerified === false) return { ok: false, reason: '전화번호 인증을 먼저 완료해 주세요', field: 'phoneVerified' };
     if (data.gender !== 'M' && data.gender !== 'F') return { ok: false, reason: '성별을 선택해 주세요', field: 'gender' };
     var age = Number(data.age);
     if (!(age >= 19 && age <= 60)) return { ok: false, reason: '나이를 확인해 주세요 (19~60세)', field: 'age' };
     if (digits(phone).length < 10) return { ok: false, reason: '휴대폰 번호를 정확히 입력해 주세요', field: 'phone' };
+    var fit = roundAcceptsBirthYear(round, data.birthYear);
+    if (!fit.ok) return { ok: false, reason: fit.reason, field: 'roundId' };
+    if (data.height !== undefined && data.height !== null && data.height !== '') {
+      var hv = validateHeight(data.height);
+      if (!hv.ok) return hv;
+    }
+    if (data.ideal !== undefined) {
+      var iv = validateIdeal(data.ideal);
+      if (!iv.ok) return iv;
+    }
+    if (data.photos) {
+      if (!data.photos.full || !data.photos.face || !data.photos.express) {
+        return { ok: false, reason: '본인 사진 3장을 모두 올려 주세요', field: 'photos' };
+      }
+    }
     if (!data.consentPrivacy) return { ok: false, reason: '개인정보 수집·이용 동의가 필요합니다', field: 'consentPrivacy' };
     if (round.type !== '11' && !data.consentRefund) return { ok: false, reason: '환불 규정 동의가 필요합니다', field: 'consentRefund' };
     if (round.type === '11' && !data.consentMedia) {
@@ -340,16 +356,153 @@ var Core = (function () {
     return { ok: true };
   }
 
+  /* ---------- 전화번호 (숫자만 · 한국 휴대폰) ---------- */
+  function normalizePhone(v) {
+    var d = digits(v);
+    if (d.indexOf('82') === 0 && d.charAt(0) !== '0') d = '0' + d.slice(2);
+    return /^01[016789][0-9]{7,8}$/.test(d) ? d : '';
+  }
+  function formatPhone(v) {
+    var d = normalizePhone(v) || digits(v);
+    if (d.length === 11) return d.slice(0, 3) + '-' + d.slice(3, 7) + '-' + d.slice(7);
+    if (d.length === 10) return d.slice(0, 3) + '-' + d.slice(3, 6) + '-' + d.slice(6);
+    return d;
+  }
+  function toE164(v) {
+    var d = normalizePhone(v);
+    return d ? '+82' + d.slice(1) : '';
+  }
+
+  /* ---------- 키 · 한 줄 이상형 ---------- */
+  var HEIGHT_MIN = 130, HEIGHT_MAX = 220;
+  function validateHeight(v) {
+    var n = Number(v);
+    if (v === '' || v == null) return { ok: false, reason: '키를 입력해 주세요 (cm)', field: 'height' };
+    if (!isFinite(n) || n < HEIGHT_MIN || n > HEIGHT_MAX) {
+      return { ok: false, reason: '키는 ' + HEIGHT_MIN + '~' + HEIGHT_MAX + 'cm 사이로 입력해 주세요', field: 'height' };
+    }
+    return { ok: true };
+  }
+  var IDEAL_MIN = 5, IDEAL_MAX = 25;
+  function idealLength(v) { return String(v == null ? '' : v).trim().length; }
+  function validateIdeal(v) {
+    var n = idealLength(v);
+    if (n < IDEAL_MIN) return { ok: false, reason: '한 줄 이상형을 ' + IDEAL_MIN + '자 이상 적어 주세요', field: 'ideal' };
+    if (n > IDEAL_MAX) return { ok: false, reason: '한 줄 이상형은 ' + IDEAL_MAX + '자까지 적을 수 있어요', field: 'ideal' };
+    return { ok: true };
+  }
+
+  /* ---------- 회차 출생연도 제한 ----------
+     rounds.min_birth_year ~ max_birth_year (비어 있으면 전체)
+     신청자의 출생연도가 제한 밖이면 신청을 막는다. */
+  function roundAcceptsBirthYear(round, birthYear) {
+    if (!round) return { ok: true, reason: '' };
+    var y = Number(birthYear);
+    var min = Number(round.minBirthYear || 0);
+    var max = Number(round.maxBirthYear || 0);
+    if (!min && !max) return { ok: true, reason: '' };
+    if (!y) return { ok: true, reason: '' };
+    if ((min && y < min) || (max && y > max)) {
+      return { ok: false, reason: '신청하신 출생연도와 맞지 않는 회차예요' };
+    }
+    return { ok: true, reason: '' };
+  }
+  function roundAgeLimitLabel(round) {
+    if (!round) return '';
+    var min = Number(round.minBirthYear || 0);
+    var max = Number(round.maxBirthYear || 0);
+    if (!min && !max) return '';
+    if (min && max) return min + '~' + max + '년생';
+    if (min) return min + '년생 이후';
+    return max + '년생 이전';
+  }
+
+  /* ---------- 5단계 신청서 ---------- */
+  var APPLY_STEPS = [
+    { n: 1, key: 'basic', title: '기본 정보', sub: '이름 · 전화번호 인증' },
+    { n: 2, key: 'about', title: '성별 · 출생연도', sub: '인스타 팔로우 필수' },
+    { n: 3, key: 'date', title: '참가 날짜', sub: '참가 가능한 일정 선택' },
+    { n: 4, key: 'profile', title: '프로필', sub: '키 · MBTI · 지역 · 직업' },
+    { n: 5, key: 'photo', title: '사진 · 이상형', sub: '본인 사진 3장 · 동의' }
+  ];
+  /* 입력값이 어느 단계에 속하는지 (검증 실패 시 그 단계로 되돌린다) */
+  function stepForField(field) {
+    var map = {
+      name: 1, phone: 1, phoneVerified: 1,
+      gender: 2, birthYear: 2, age: 2, instaFollow: 2,
+      roundId: 3,
+      height: 4, mbti: 4,
+      photos: 5, ideal: 5, whyApply: 5,
+      consentPrivacy: 5, privacy: 5, consentRefund: 5, refund: 5, consentMedia: 5, media: 5
+    };
+    return map[field] || 1;
+  }
+  /* data: 신청서 상태 + { photos: {full, face, express} } */
+  function stepCheck(step, data, round, rounds) {
+    data = data || {};
+    if (step === 1) {
+      if (!String(data.name || '').trim()) return { ok: false, reason: '이름을 입력해 주세요', field: 'name' };
+      if (!normalizePhone(data.phone)) {
+        return { ok: false, reason: '휴대폰 번호를 정확히 입력해 주세요 (하이픈 없이 숫자만)', field: 'phone' };
+      }
+      if (!data.phoneVerified) return { ok: false, reason: '전화번호 인증이 필요해요', field: 'phoneVerified' };
+      return { ok: true };
+    }
+    if (step === 2) {
+      if (data.gender !== 'M' && data.gender !== 'F') return { ok: false, reason: '성별을 선택해 주세요', field: 'gender' };
+      var range = birthYearRange();
+      var by = Number(data.birthYear);
+      if (!by || by < range.min || by > range.max) {
+        return { ok: false, reason: range.min + '~' + range.max + '년생만 신청할 수 있어요', field: 'birthYear' };
+      }
+      if (!data.instaFollow) return { ok: false, reason: '누멜티 인스타그램 팔로우를 완료해 주세요', field: 'instaFollow' };
+      return { ok: true };
+    }
+    if (step === 3) {
+      if (!data.roundId) return { ok: false, reason: '참가할 날짜를 선택해 주세요', field: 'roundId' };
+      var list = rounds || [];
+      var hit = null;
+      for (var i = 0; i < list.length; i++) if (list[i].id === data.roundId) hit = list[i];
+      if (!hit) return { ok: false, reason: '선택한 일정을 찾을 수 없어요', field: 'roundId' };
+      var fit = roundAcceptsBirthYear(hit, data.birthYear);
+      if (!fit.ok) return { ok: false, reason: fit.reason, field: 'roundId' };
+      return { ok: true };
+    }
+    if (step === 4) {
+      var hv = validateHeight(data.height);
+      if (!hv.ok) return hv;
+      if (!normalizeMbti(data.mbti)) return { ok: false, reason: 'MBTI를 선택해 주세요', field: 'mbti' };
+      return { ok: true };
+    }
+    if (step === 5) {
+      var ph = data.photos || {};
+      if (!ph.full || !ph.face || !ph.express) return { ok: false, reason: '본인 사진 3장을 모두 올려 주세요', field: 'photos' };
+      var iv = validateIdeal(data.ideal);
+      if (!iv.ok) return iv;
+      var is11 = round && round.type === '11';
+      if (!data.privacy) return { ok: false, reason: '개인정보 수집·이용 동의가 필요합니다', field: 'privacy' };
+      if (!is11 && !data.refund) return { ok: false, reason: '환불 규정 동의가 필요합니다', field: 'refund' };
+      if (is11 && !data.media) return { ok: false, reason: '1:1 촬영은 초상권·2차 편집 동의가 필요합니다', field: 'media' };
+      return { ok: true };
+    }
+    return { ok: true };
+  }
+
   function csvFor(round, apps) {
-    var head = ['신청일시', '회차', '번호', '이름', '성별', '나이', '연락처', '거주지역', '직업', '한줄소개',
-      '취미', '이상형', 'MBTI', '지인회피', '알레르기', '유입채널', '입금', '확정', '촬영동의'];
+    var head = ['신청일시', '회차', '번호', '이름', '성별', '나이', '출생연도', '키', '연락처', '전적인증',
+      '거주지역', '직업', '한줄소개', '취미', '이상형', '신청이유', 'MBTI', '지인회피', '알레르기', '유입채널',
+      '사진', '입금', '확정', '촬영동의'];
     var rows = [head.join(',')];
     appsFor(apps, round ? round.id : null).forEach(function (a) {
+      var photos = (a.photoUrls || []).length;
       rows.push([
         String(a.createdAt || '').replace('T', ' ').slice(0, 16), round ? round.title : '',
         a.number == null ? '' : numLabel(a.gender, a.number),
-        a.name, a.gender === 'M' ? '남' : '여', a.age, a.phone, a.region, a.job, a.intro, a.hobbies,
-        a.ideal, a.mbti || '', a.avoidNote || (a.avoidFriends ? 'Y' : 'N'), a.allergies, a.channel,
+        a.name, a.gender === 'M' ? '남' : '여', a.age, birthYearOf(a.age) || '',
+        a.height == null || a.height === '' ? '' : a.height, a.phone, a.phoneVerified ? 'Y' : 'N',
+        a.region, a.job, a.intro, a.hobbies, a.ideal, a.whyApply || '', a.mbti || '',
+        a.avoidNote || (a.avoidFriends ? 'Y' : 'N'), a.allergies, a.channel,
+        photos ? photos + '장' : '',
         a.paid ? 'Y' : 'N', a.confirmed ? 'Y' : 'N', a.consentMedia ? 'Y' : 'N'
       ].map(function (v) {
         var s = String(v == null ? '' : v);
@@ -372,12 +525,19 @@ var Core = (function () {
     avoidTokens: avoidTokens, avoidConflictsFor: avoidConflictsFor,
     parseMemo: parseMemo, stringifyMemo: stringifyMemo,
     validateApplication: validateApplication, csvFor: csvFor,
+    APPLY_STEPS: APPLY_STEPS,
+    HEIGHT_MIN: HEIGHT_MIN, HEIGHT_MAX: HEIGHT_MAX, IDEAL_MIN: IDEAL_MIN, IDEAL_MAX: IDEAL_MAX,
+    normalizePhone: normalizePhone, formatPhone: formatPhone, toE164: toE164,
+    validateHeight: validateHeight, validateIdeal: validateIdeal, idealLength: idealLength,
+    roundAcceptsBirthYear: roundAcceptsBirthYear, roundAgeLimitLabel: roundAgeLimitLabel,
+    stepForField: stepForField, stepCheck: stepCheck,
     util: {
       iso: iso, uid: uid, newToken: newToken, rand: rand, digits: digits, last4: last4, maskPhone: maskPhone,
       money: money, partnerGender: partnerGender, genderLabel: genderLabel, numLabel: numLabel,
       dateLabel: dateLabel, hm: hm, clone: clone, normalizeMbti: normalizeMbti,
       baseYear: baseYear, birthYearOf: birthYearOf, ageFromBirthYear: ageFromBirthYear,
-      birthYearLabel: birthYearLabel, birthYearRange: birthYearRange
+      birthYearLabel: birthYearLabel, birthYearRange: birthYearRange,
+      normalizePhone: normalizePhone, formatPhone: formatPhone, toE164: toE164
     }
   };
 })();
