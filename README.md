@@ -167,6 +167,9 @@ var CONFIG = {
 ```
 - 이 키는 **공개되어도 되는 publishable(anon) 키**입니다. 실제 데이터 보호는 Supabase 의 RLS 정책이 담당합니다.
 - 계좌·문의처는 `src/ui.js` 의 `bankBox()`, `foot()` 에 있습니다.
+- 신청서 2단계 **인스타그램 열기** 링크 기본값은 `https://www.instagram.com/numelti_official/` 입니다.
+  다른 계정을 쓰려면 `src/ui.js` 의 `instaCard()` 값을 고치거나, 배포 페이지에서 `window.NUMELTI_INSTA_URL = '...'` 로 덮어쓸 수 있습니다.
+- Firebase 웹 설정은 `src/sms.js` 위쪽 `CONFIG` 에 있습니다(공개되어도 되는 웹 키이며, 실제 보호는 Firebase 콘솔의 도메인·요금제 설정이 담당합니다).
 - **나이 표시 규칙:** DB 에는 정수 `age`(한국 나이) 하나만 저장합니다. 화면의 `98년생` 은 `Core.util.birthYearLabel(age)` (올해 − age + 1),
   신청서 드롭다운 범위는 `Core.util.birthYearRange()` (20~41살 → 2026년 기준 1986~2007년생) 로 계산합니다. 해가 바뀌면 자동으로 밀립니다.
 - `service_role` 같은 비밀 키는 절대 이 저장소나 `index.html` 에 넣지 마세요.
