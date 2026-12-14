@@ -5497,7 +5497,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     for (var i = 0; i < Photo.SLOTS.length; i++) {
       if (Photo.SLOTS[i].key === slotKey) { def = Photo.SLOTS[i]; break; }
     }
-    if (!wrap || !def) { render(); return; }
+    if (!wrap || !def || typeof wrap.replaceWith !== 'function') { render(); return; }
     wrap.outerHTML = photoSlot(def, (view.photo && view.photo[slotKey]) || {});
     var note = document.querySelector('[data-photo-note]');
     if (note) note.innerHTML = photoNote(view.photo || {});
@@ -5514,7 +5514,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var el = e && e.target;
     while (el && el.getAttribute) {
       if (el.getAttribute('data-stop')) return;   /* 모달 안쪽 클릭은 배경까지 올라가지 않는다 */
-      if (isSelectEl(el) || isFileInputEl(el)) return;
+      if (isSelectEl(el)) return;
+      if (isFileInputEl(el)) return;
       var act = el.getAttribute('data-act');
       if (act) { run(act, el, e); return; }
       el = el.parentNode;
