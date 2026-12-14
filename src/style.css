@@ -355,7 +355,7 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
 @media (max-width: 820px) {
   .field input, .field select, .field textarea,
   .login-card input, .memo textarea,
-  table.tbl select, .slot select { font-size: 16px; }
+  table.tbl select, .slot select { font-size: 16px !important; }
 }
 .field input:focus, .field select:focus, .field textarea:focus {
   border-color: var(--caramel); box-shadow: 0 0 0 3px #F4E9DE;
