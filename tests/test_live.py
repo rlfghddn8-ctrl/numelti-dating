@@ -76,6 +76,15 @@ def main():
         age_rpc_ok = False
         print("  note: get_round_age_stats 404 (SQL 미실행) — 빈 상태로 그려지는지 확인합니다:", e)
 
+    # 대기 인원 집계 RPC — waitlist-upgrade.sql 을 실행하지 않았으면 404 가 정상이다.
+    wait_counts = None
+    wait_rpc_ok = True
+    try:
+        wait_counts = call("/rest/v1/rpc/get_round_waitlist_counts", {})
+    except Exception as e:
+        wait_rpc_ok = False
+        print("  note: get_round_waitlist_counts 404 (SQL 미실행) — 대기 버튼 없이 그려지는지 확인합니다:", e)
+
     lookup = call("/rest/v1/rpc/participant_lookup",
                   {"p_round_id": rounds[0]["id"] if rounds else "x", "p_name": "없는사람", "p_phone_input": "0000"})
     dup = call("/rest/v1/rpc/check_application_duplicate",
@@ -89,12 +98,20 @@ def main():
     c.eval("var __AGES_MISSING = " + json.dumps(not age_rpc_ok) + ";")
     c.eval("var __LOOKUP = " + json.dumps(lookup) + ";")
     c.eval("var __DUP = " + json.dumps(dup) + ";")
+    c.eval("var __WAIT = " + json.dumps(wait_counts) + ";")
+    c.eval("var __WAIT_MISSING = " + json.dumps(not wait_rpc_ok) + ";")
     c.eval(r"""
     globalThis.fetch = function (url, opts) {
       var path = String(url).replace('https://yihssqunojdvnufhsolw.supabase.co', '');
       var body = null;
       if (path.indexOf('/rest/v1/rounds?') === 0) body = __ROUNDS;
       else if (path.indexOf('/rest/v1/rpc/get_round_seat_counts') === 0) body = __SEATS;
+      else if (path.indexOf('/rest/v1/rpc/get_round_waitlist_counts') === 0) {
+        if (__WAIT_MISSING) {
+          return Promise.resolve({ ok: false, status: 404, text: function () { return Promise.resolve(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function' })); }, json: function () { return Promise.resolve(null); } });
+        }
+        body = __WAIT;
+      }
       else if (path.indexOf('/rest/v1/rpc/get_round_age_stats') === 0) {
         if (__AGES_MISSING) {
           return Promise.resolve({ ok: false, status: 404, text: function () { return Promise.resolve(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function' })); }, json: function () { return Promise.resolve(null); } });
@@ -203,11 +220,29 @@ def main():
         if not c.execute_pending_job():
             break
     app2 = c.eval("document.getElementById('app').innerHTML")
+    # 잠금·종료된 회차는 명단 조회보다 먼저 막히는 것이 정상이다(실DB 상태에 따라 갈린다).
     if "입력하신 이름과 번호가 명단에 없어요" in app2:
         print("  ok   실DB 입장 조회 안내")
+    elif "잠금" in app2 or "종료된 회차" in app2:
+        print("  note: 실DB 회차가 잠금·종료 상태라 입장 조회가 그 사유로 막힙니다(정상)")
     else:
         ok = False
         print("  FAIL 실DB 입장 조회 안내:", app2[:200])
+
+    # 대기 인원 집계 (집계 RPC 가 없으면 대기 버튼이 숨어야 한다)
+    if wait_rpc_ok:
+        print("  실DB 대기 집계:", wait_counts)
+        if "대기 신청하기" in app and not (wait_counts or []):
+            ok = False
+            print("  FAIL 대기 인원이 없는데 대기 버튼이 보임")
+        else:
+            print("  ok   대기 버튼 조건")
+    else:
+        if "대기 신청하기" in app:
+            ok = False
+            print("  FAIL SQL 미실행인데 대기 버튼이 보임")
+        else:
+            print("  ok   SQL 미실행 — 대기 버튼 숨김")
 
     print("\n결과:", "통과" if ok else "실패")
     return 0 if ok else 1

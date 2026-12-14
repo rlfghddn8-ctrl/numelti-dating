@@ -133,6 +133,119 @@ var Core = (function () {
     return { M: count('M'), F: count('F') };
   }
 
+  /* ---------- 정원 · 대기 신청 ----------
+     4:4 는 남자 4 · 여자 4 (정원 8), 1:1 촬영은 1자리.
+     정원이 다 찬 회차에서만 '대기 신청하기' 버튼이 나온다. */
+  var CAP_44 = 4;
+  function seatsPerGender(round) { return round && round.type === '11' ? 1 : CAP_44; }
+  function capOf(round) { return round && round.type === '11' ? 1 : CAP_44 * 2; }
+  function confirmedCount(seats) {
+    var s = seats || {};
+    return Number(s.M || 0) + Number(s.F || 0);
+  }
+  /* 남은 자리 — 남자·여자 각각의 빈자리 합계 (정원을 넘긴 쪽은 0으로 본다) */
+  function seatsLeftOf(round, seats) {
+    var s = seats || {};
+    if (round && round.type === '11') return Math.max(0, 1 - confirmedCount(s));
+    var per = seatsPerGender(round);
+    var m = Math.min(per, Math.max(0, Number(s.M || 0)));
+    var f = Math.min(per, Math.max(0, Number(s.F || 0)));
+    return Math.max(0, (per - m) + (per - f));
+  }
+  /* 정원이 가득 참 = 남자 4 · 여자 4 가 모두 찼을 때 (한쪽만 찬 것은 아직 자리가 남은 것) */
+  function roundIsFull(round, seats) {
+    var s = seats || {};
+    if (round && round.type === '11') return confirmedCount(s) >= 1;
+    var per = seatsPerGender(round);
+    return Number(s.M || 0) >= per && Number(s.F || 0) >= per;
+  }
+  /* 회차 시작 시각이 이미 지났는지 (지난 회차에는 대기 버튼을 띄우지 않는다) */
+  function hasStarted(round, now) {
+    var s = startAt(round);
+    if (!s) return false;
+    var t = now instanceof Date ? now.getTime() : (now ? new Date(now).getTime() : Date.now());
+    if (isNaN(t)) t = Date.now();
+    return t >= s.getTime();
+  }
+  /* '대기 신청하기' 버튼 조건 — 다가오는(모집중·시작 전) 4:4 회차이면서 정원이 이미 참 */
+  function waitMode(round, seats, now) {
+    if (!round) return false;
+    if (round.type === '11') return false;
+    if (round.status !== 'open') return false;
+    if (hasStarted(round, now)) return false;
+    return roundIsFull(round, seats);
+  }
+  function waitLabel(n) { return '대기 ' + Number(n || 0) + '명'; }
+
+  /* ---------- 선발 후 입금 ----------
+     입금 안내는 '선발 확정된 사람'에게만 나간다. 입금 기한은 행사 3일 전
+     (환불 규정의 기준일과 같은 날)로 두고 회차 날짜에서 계산한다. */
+  var PAY_DEADLINE_DAYS = 3;
+  function payDeadline(round) {
+    var s = startAt(round);
+    if (!s) return null;
+    return new Date(s.getFullYear(), s.getMonth(), s.getDate() - PAY_DEADLINE_DAYS);
+  }
+  function payDeadlineKey(round) {
+    var d = payDeadline(round);
+    if (!d) return '';
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function payDeadlineLabel(round) {
+    var key = payDeadlineKey(round);
+    return key ? dateLabel(key) + '까지' : '';
+  }
+  /* 계좌·금액은 '운영자가 확정자에게 보내는 문자 문안'에만 들어간다.
+     신청자 화면(신청 폼 · 입장 화면)에는 절대 그리지 않는다. */
+  var ACCOUNT = { bank: '국민은행', number: '250537-04-008302', holder: '길홍우(뜨물)' };
+  function accountText() { return ACCOUNT.bank + ' ' + ACCOUNT.number + ' · 예금주 ' + ACCOUNT.holder; }
+  /* 신청자에게 보이는 현재 상태 한 줄 */
+  function applyStateLabel(app, round) {
+    if (!app) return '';
+    if (app.paid && app.number != null) return '참가 확정 (' + numLabel(app.gender, app.number) + ') · 입금 확인 완료';
+    if (app.paid) return '입금 확인 완료 · 번호 배정 대기';
+    if (app.confirmed) return '선발 확정 · 입금 확인 대기';
+    return '선발 결과 대기';
+  }
+  /* 운영자용: 확정 안내 문자 문안 초안 — 사용자가 자기 휴대폰으로 직접 보낸다.
+     name 을 비우면 이름 없는 공통 문안이 된다. */
+  function selectMessage(round, name, fee) {
+    var who = String(name || '').trim();
+    var dateStr = round ? dateLabel(round.date) : '';
+    var timeStr = round ? String(round.time || '') : '';
+    var endStr = round ? String(round.endTime || round.time || '') : '';
+    var amount = fee == null ? (round ? Number(round.fee || 0) : 30000) : Number(fee);
+    var lines = ['안녕하세요, 누멜티 소개팅입니다.'];
+    if (who) lines.push(who + '님, 신청하신 회차가 확정되었습니다.');
+    else lines.push('신청하신 회차가 확정되었습니다.');
+    lines.push('');
+    lines.push('· 일정: ' + dateStr + (timeStr ? ' ' + timeStr : '') + (endStr && endStr !== timeStr ? ' ~ ' + endStr : ''));
+    if (round && round.place) lines.push('· 장소: ' + round.place);
+    if (amount > 0) {
+      lines.push('· 참가비: ' + money(amount) + ' (' + accountText() + ')');
+      var deadline = round ? payDeadlineLabel(round) : '';
+      lines.push('· 입금 기한: ' + (deadline || '안내 후 3일 이내') + ' (사정이 있으면 미리 알려 주세요)');
+      lines.push('');
+      lines.push('입금자명은 신청하실 때 이름' + (who ? '(' + who + ')' : '') + '과 똑같이 적어 주세요.');
+      lines.push('입금이 확인되면 참가가 최종 확정되고, 번호와 자리를 따로 안내드립니다.');
+    } else {
+      lines.push('· 참가비: 없음 (유튜브 촬영 콘텐츠)');
+      lines.push('');
+      lines.push('촬영 시간과 준비물은 따로 안내드립니다.');
+    }
+    lines.push('감사합니다.');
+    return lines.join('\n');
+  }
+  /* 운영자가 대기자에게 보낼 '자리가 났어요' 안내 문구 (복사용 · 자동 발송 없음) */
+  function waitInviteText(round, entry, link) {
+    var when = round ? (dateLabel(round.date) + ' ' + round.time) : '';
+    return '[누멜티] ' + String((entry && entry.name) || '') + '님, ' +
+      (when ? when + ' ' : '') + '회차 자리가 났어요.\n' +
+      '아래 링크에서 신청서를 마저 작성해 주세요 (문자 인증 · 사진 3장 필요).\n' +
+      String(link || '') + '\n' +
+      '신청서를 제출하면 참가비 입금 안내가 나옵니다.';
+  }
+
   /* ---------- 나이 · 출생연도 ----------
      화면과 DB 는 기존 정수 age(한국 나이) 하나만 그대로 쓴다.
      출생연도 = 기준연도 - 나이 + 1   (2026년 · 29살 → 1998년생 · '98년생') */
@@ -520,6 +633,12 @@ var Core = (function () {
     ENTRY_OPEN_MIN: ENTRY_OPEN_MIN,
     startAt: startAt, entryOpensAt: entryOpensAt, entryPhase: entryPhase,
     appsFor: appsFor, assignedFor: assignedFor, slotApp: slotApp, nextFreeSlot: nextFreeSlot, seatsOf: seatsOf,
+    CAP_44: CAP_44, seatsPerGender: seatsPerGender, capOf: capOf, confirmedCount: confirmedCount,
+    seatsLeftOf: seatsLeftOf, roundIsFull: roundIsFull, hasStarted: hasStarted, waitMode: waitMode,
+    waitLabel: waitLabel, waitInviteText: waitInviteText,
+    PAY_DEADLINE_DAYS: PAY_DEADLINE_DAYS, payDeadline: payDeadline, payDeadlineKey: payDeadlineKey,
+    payDeadlineLabel: payDeadlineLabel, applyStateLabel: applyStateLabel,
+    ACCOUNT: ACCOUNT, accountText: accountText, selectMessage: selectMessage,
     ageStatsFor: ageStatsFor, ageStatTotal: ageStatTotal,
     voteOf: voteOf, votesInRound: votesInRound, chosenBy: chosenBy, matchResult: matchResult, statsFor: statsFor,
     avoidTokens: avoidTokens, avoidConflictsFor: avoidConflictsFor,

@@ -4,7 +4,7 @@
 var __mock = (function () {
   'use strict';
 
-  var db = { rounds: [], applications: [], votes: [], interests: [] };
+  var db = { rounds: [], applications: [], votes: [], interests: [], waitlist: [] };
   var storage = [];            /* Storage 업로드 기록 */
   var users = [{ email: 'owner@numelti.com', password: 'numelti-pw-1234' }];
   var tokens = {};
@@ -44,6 +44,25 @@ var __mock = (function () {
       else out.push({ round_id: a.round_id, gender: a.gender, age: a.age, cnt: 1 });
     });
     return out;
+  }
+
+  /* 회차별 대기 인원 (get_round_waitlist_counts) — 숫자만 */
+  function waitlistCounts() {
+    var out = [];
+    db.waitlist.forEach(function (w) {
+      if (w.status !== 'waiting') return;
+      var hit = null;
+      for (var i = 0; i < out.length; i++) if (out[i].round_id === w.round_id) { hit = out[i]; break; }
+      if (hit) hit.waiting_count += 1;
+      else out.push({ round_id: w.round_id, waiting_count: 1 });
+    });
+    return out;
+  }
+  function waitlistDuplicate(roundId, phone) {
+    var tail = digits(phone).slice(-8);
+    return db.waitlist.some(function (w) {
+      return w.round_id === roundId && w.status !== 'canceled' && digits(w.phone).slice(-8) === tail;
+    });
   }
 
   function startsAt(round) {
@@ -242,6 +261,10 @@ var __mock = (function () {
       if (missingRpcs[fn]) return { status: 404, body: pgError('PGRST202', 'Could not find the function public.' + fn) };
       if (fn === 'get_round_seat_counts') return { status: 200, body: seatCounts() };
       if (fn === 'get_round_age_stats') return { status: 200, body: ageStats() };
+      if (fn === 'get_round_waitlist_counts') return { status: 200, body: waitlistCounts() };
+      if (fn === 'check_waitlist_duplicate') {
+        return { status: 200, body: waitlistDuplicate(body.p_round_id, body.p_phone) };
+      }
       if (fn === 'check_application_duplicate') {
         var tail = digits(body.p_phone).slice(-8);
         var dup = db.applications.some(function (a) {
@@ -315,6 +338,7 @@ var __mock = (function () {
         db.applications = db.applications.filter(function (a) { return del.indexOf(a.round_id) < 0; });
         db.votes = db.votes.filter(function (v) { return del.indexOf(v.round_id) < 0; });
         db.interests = db.interests.filter(function (i) { return del.indexOf(i.round_id) < 0; });
+        db.waitlist = db.waitlist.filter(function (w) { return del.indexOf(w.round_id) < 0; });
         return { status: 204, body: null };
       }
     }
@@ -357,6 +381,35 @@ var __mock = (function () {
     if (base === '/rest/v1/votes') {
       var g4 = needAdmin(); if (g4) return g4;
       if (method === 'GET') return { status: 200, body: applyFilters(clone(db.votes), filters(q)) };
+    }
+    /* 대기 명단 — RLS: 대기 신청(INSERT)만 공개, 읽기·수정·삭제는 운영자만 */
+    if (base === '/rest/v1/waitlist') {
+      if (method === 'POST') {
+        var w = clone(body);
+        if (db.waitlist.some(function (x) {
+          return x.round_id === w.round_id && x.status !== 'canceled' && digits(x.phone).slice(-8) === digits(w.phone).slice(-8);
+        })) {
+          return { status: 409, body: pgError('23505', 'duplicate key value violates unique constraint "waitlist_round_phone_uidx"') };
+        }
+        w.status = w.status || 'waiting';
+        w.note = w.note || '';
+        w.promoted_at = null;
+        w.created_at = isoNow();
+        db.waitlist.push(w);
+        return { status: 201, body: null };
+      }
+      var gw = needAdmin(); if (gw) return gw;
+      if (method === 'GET') return { status: 200, body: applyFilters(clone(db.waitlist), filters(q)) };
+      if (method === 'PATCH') {
+        var wrows = applyFilters(db.waitlist, filters(q));
+        wrows.forEach(function (target) { Object.keys(body).forEach(function (k) { target[k] = body[k]; }); });
+        return { status: 200, body: clone(wrows) };
+      }
+      if (method === 'DELETE') {
+        var wdel = applyFilters(db.waitlist, filters(q)).map(function (x) { return x.id; });
+        db.waitlist = db.waitlist.filter(function (x) { return wdel.indexOf(x.id) < 0; });
+        return { status: 204, body: null };
+      }
     }
     if (base === '/rest/v1/interests') {
       var g5 = needAdmin(); if (g5) return g5;
@@ -424,6 +477,17 @@ var __mock = (function () {
     },
     addVote: function (roundId, voterId, target) {
       db.votes.push({ round_id: roundId, voter_id: voterId, target_number: target, updated_at: isoNow() });
+    },
+    addWait: function (r) {
+      var base = {
+        id: 'w-' + (db.waitlist.length + 1),
+        round_id: db.rounds[0] ? db.rounds[0].id : 'r-1',
+        name: '대기자' + (db.waitlist.length + 1), phone: '010-2000-' + String(1000 + db.waitlist.length),
+        status: 'waiting', note: '', created_at: isoNow(), promoted_at: null
+      };
+      Object.keys(r || {}).forEach(function (k) { base[k] = r[k]; });
+      db.waitlist.push(base);
+      return base;
     },
     clearCalls: function () { calls.length = 0; },
     setFailMode: function (m) { failMode = m; },

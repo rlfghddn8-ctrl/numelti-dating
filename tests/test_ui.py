@@ -199,6 +199,48 @@ def set_sms_code(c, code):
     field(c, "smsCode", code)
 
 
+def card_html(c, rid):
+    """소개 탭의 회차 카드 하나만 떼어낸 HTML"""
+    h = html_of(c)
+    marker = 'data-act="round-open" data-id="%s"' % rid
+    i = h.find(marker)
+    if i < 0:
+        return ""
+    j = h.find('data-act="round-open"', i + len(marker))
+    return h[i:j if j > 0 else len(h)]
+
+
+def modal_html(c):
+    """마지막에 열린 모달 조각"""
+    h = html_of(c)
+    i = h.rfind('<div class="modal-back"')
+    return h[i:] if i >= 0 else ""
+
+
+def click(c, tag_name="BUTTON", **attrs):
+    """document click 위임 핸들러를 실제 브라우저처럼 호출한다"""
+    sets = "".join(f"el.setAttribute({json.dumps(k)}, {json.dumps(str(v))});" for k, v in attrs.items())
+    c.eval("(function(){ var el = __stub('t'); el.parentNode = null; el.tagName = %s;"
+           " el.value = %s; %s UI._internal.onClick({ target: el }); })()"
+           % (json.dumps(tag_name), json.dumps(str(attrs.get("value", ""))), sets))
+    drain(c)
+
+
+def change(c, tag_name="SELECT", **attrs):
+    """change 위임 핸들러 (셀렉트 값 변경)"""
+    sets = "".join(f"el.setAttribute({json.dumps(k)}, {json.dumps(str(v))});" for k, v in attrs.items())
+    c.eval("(function(){ var el = __stub('t'); el.parentNode = null; el.tagName = %s;"
+           " el.value = %s; %s UI._internal.onChange({ target: el }); })()"
+           % (json.dumps(tag_name), json.dumps(str(attrs.get("value", ""))), sets))
+    drain(c)
+
+
+def patch_calls(c, app_id):
+    """mock 요청 로그에서 그 신청서로 나간 PATCH 목록"""
+    return [x for x in js(c, "__mock.calls")
+            if x["method"] == "PATCH" and ("applications?id=eq." + app_id) in x["url"] and x["body"]]
+
+
 def main():
     c = build_ctx()
 
@@ -284,7 +326,8 @@ def main():
     check("탈락 안내 아코디언", "참가 신청 및 탈락 안내" in h and "참가비를 100% 환불" in h)
     ages_label = c.eval("(function(){var r=Core.util.birthYearRange();return String(r.max).slice(-2)+'년생 ~ '+String(r.min).slice(-2)+'년생';})()")
     check("참가 안내 · 나이", ages_label in h, h[:400])
-    check("참가 안내 · 참가비", "30,000원 (남녀 동일)" in h)
+    check("참가 안내 · 참가비", "30,000원 · 선발 확정 후 안내" in h, h[:600])
+    check("참가 안내 · 선발 고지", "선발되지 않은 분에게는 <b>비용이 청구되지 않아요</b>" in h, h[:800])
     check("참가 안내 · 장소", "서울대입구역 부근 (확정 후 개별 안내)" in h)
     check("참가 안내 · 시간", "회차별 약 2시간 진행 (일정 참고)" in h)
     check("수정 불가 경고", "*신청서 제출 후 수정은 불가합니다." in h)
@@ -525,9 +568,10 @@ def main():
     check("전화 인증 표시", "✓ 인증 완료" in h, h[:600])
     check("키·이상형 표시", "175cm" in h and "대화가 잘 통하는 사람" in h, h[:800])
     check("사진 3장 접수", "3장 접수" in h)
-    check("계좌 = 국민은행 실제 계좌", "국민은행 250537-04-008302 · 예금주 길홍우(뜨물)" in h, h[h.find("acct"):][:160])
+    check("신청 완료 화면에 계좌·입금 요청 없음", "국민은행" not in h and "250537" not in h and "입금자명" not in h, h[:600])
     check("예시 계좌 문구 없음", "예시 계좌" not in h and "토스뱅크" not in h)
-    check("입금자명 안내", "홍길동" in h and "입금자명" in h)
+    check("선발 확정 후 안내 문구", "참가비는 선발 확정 후에 안내드려요" in h, h[:800])
+    check("선발되지 않으면 비용 없음", "선발되지 않은 분에게는 비용이 청구되지 않아요" in h, h[:900])
     check("환불 규정", "참가비 100% 환불" in h)
     check("입장 안내", "이름 + 휴대폰 뒷 4자리" in h)
 
@@ -595,7 +639,7 @@ def main():
     h = html_of(c)
     check("신청 확인 내역", "신청 확인 내역" in h, h[:250])
     check("본 행사 화면 아님", "오늘의 진행" not in h)
-    check("입금 완료 표시", "입금 확인 완료 · 참가 확정" in h)
+    check("입금 완료 표시", "입금 확인 완료" in h and "참가 확정" in h, h[:500])
     check("입금 완료면 계좌 안내 없음", "국민은행" not in h)
     check("오픈 시각 18:30", "18:30부터" in h, h[h.find("30분 전"):][:120])
     check("배정 번호", "남자 2번" in h)
@@ -795,6 +839,233 @@ def main():
     run(c, "reload")
     check("복구 후 다시 렌더", "다가오는 일정" in html_of(c))
 
+    print("\n[대기 신청 — 정원이 찬 다가오는 회차에만 나온다]")
+    c.eval("__mock.resetClock(); __mock.setNow(new Date(2026,11,14,10,0).getTime());"
+           " __mock.db.rounds[0].status='open'; __mock.db.rounds[0].max_birth_year=null;")
+    run(c, "reload")
+    card1, card3 = card_html(c, "r-1"), card_html(c, "r-3")
+    conf = js(c, "(function(){var s=UI._internal.seatsFor(UI.view.rounds.filter(function(r){return r.id==='r-1';})[0]);"
+                " return {M:s.M||0,F:s.F||0,t:(s.M||0)+(s.F||0)};})()")
+    check("정원 찬 회차는 정원 마감", "정원 마감" in card1, card1[-400:])
+    check("대기 신청하기 버튼", 'data-act="wait-open" data-id="r-1"' in card1 and ">대기 신청하기</button>" in card1, card1[-400:])
+    check("정원 찬 회차엔 일반 신청 버튼 없음", "이 일정 신청하기" not in card1)
+    check("정원/확정 숫자 표시", "정원 <b>8</b>" in card1 and ("확정 <b>%d</b>" % conf["t"]) in card1, card1[-500:])
+    check("자리 남은 회차엔 일반 신청 버튼", "이 일정 신청하기" in card3 and "대기 신청하기" not in card3, card3[-400:])
+    check("자리 남은 회차는 잔여 일정", "잔여 일정" in card3)
+    check("자리 남은 회차엔 대기 표시 없음", "대기 " not in card3, card3[-300:])
+
+    c.eval("__mock.addWait({round_id:'r-1', name:'김대기', phone:'010-2222-0001'});"
+           " __mock.addWait({round_id:'r-1', name:'이대기', phone:'010-2222-0002'});"
+           " __mock.addWait({round_id:'r-1', name:'박대기', phone:'010-2222-0003'});")
+    run(c, "reload")
+    h = html_of(c)
+    check("대기 3명 표시", "대기 3명" in card_html(c, "r-1"), card_html(c, "r-1")[-400:])
+    check("대기자 이름·연락처는 공개 화면에 없음", "김대기" not in h and "010-2222" not in h, h[:300])
+    c.eval("globalThis.__WL_STATUS = null; (async function(){ var r = await fetch('https://yihssqunojdvnufhsolw.supabase.co"
+           "/rest/v1/waitlist?select=*', { method:'GET', headers:{ apikey:'sb_publishable_YDDsAWvWW3aARGqqwX9Hew_7LuEDzUo',"
+           " Authorization:'Bearer sb_publishable_YDDsAWvWW3aARGqqwX9Hew_7LuEDzUo' } }); globalThis.__WL_STATUS = r.status; })();")
+    drain(c)
+    check("비로그인 대기 명단 조회는 막힌다(401)", c.eval("globalThis.__WL_STATUS") == 401,
+          c.eval("globalThis.__WL_STATUS"))
+
+    print("\n[대기 신청 — 이름·연락처만, 결제·입금 안내 없음]")
+    run(c, "wait-open", **{"data-id": "r-1"})
+    m = modal_html(c)
+    check("대기 신청 모달", "대기 신청" in m and 'data-field="waitName"' in m and 'data-field="waitPhone"' in m, m[:300])
+    check("모달에 그 회차 정보", "1월 10일(일)" in m and "19:00" in m)
+    check("지금 대기 인원 안내", "지금 대기 3명" in m, m[:400])
+    check("계좌·금액·입금 안내 없음", "국민은행" not in m and "250537" not in m and "30,000원" not in m and "입금" not in m, m[:400])
+    check("5단계 항목 없음(문자 인증·사진·출생연도)",
+          'data-field="smsCode"' not in m and 'type="file"' not in m and 'data-field="birthYear"' not in m)
+    check("지금은 결제 없음 안내", "지금은 결제할 것이 없어요" in m)
+    run(c, "wait-submit")
+    check("이름 없으면 막힘", "이름을 두 글자 이상" in html_of(c))
+    field(c, "waitName", "김대기")
+    field(c, "waitPhone", "010-1234")
+    run(c, "wait-submit")
+    check("번호 형식 검증", "휴대폰 번호를 정확히" in html_of(c), modal_html(c)[:300])
+    field(c, "waitPhone", "010-9999-8888")
+    before = js(c, "__mock.db.waitlist.length")
+    run(c, "wait-submit")
+    after = js(c, "__mock.db.waitlist.length")
+    row = js(c, "__mock.db.waitlist.filter(function(w){return w.phone==='01099998888';})[0] || null")
+    check("대기 신청이 표에 저장", after == before + 1 and row is not None, (before, after, row))
+    check("저장 항목은 이름·연락처·회차", row and row["name"] == "김대기" and row["round_id"] == "r-1"
+          and row["status"] == "waiting", row)
+    check("결제·입금 정보 없음", row and "paid" not in row and "amount" not in row, row)
+    h = html_of(c)
+    check("완료 안내", "대기 명단에 올렸어요" in h, h[:300])
+    check("완료 화면에도 계좌·금액 없음",
+          "국민은행" not in modal_html(c) and "30,000원" not in modal_html(c), modal_html(c)[:400])
+    check("대기 4명으로 갱신", "대기 4명" in card_html(c, "r-1"), card_html(c, "r-1")[-300:])
+    run(c, "wait-close")
+    check("모달 닫힘", "대기 신청 완료" not in html_of(c))
+
+    run(c, "wait-open", **{"data-id": "r-1"})
+    field(c, "waitName", "김대기")
+    field(c, "waitPhone", "01099998888")
+    n_dup = js(c, "__mock.db.waitlist.length")
+    run(c, "wait-submit")
+    check("같은 번호 중복 대기 차단", "이미 이 회차에 대기 신청된 번호예요" in html_of(c), modal_html(c)[:300])
+    check("중복은 저장 안 됨", js(c, "__mock.db.waitlist.length") == n_dup)
+    run(c, "wait-close")
+
+    print("\n[대기 신청 — 조건 밖에서는 열리지 않는다]")
+    run(c, "wait-open", **{"data-id": "r-3"})
+    check("자리 남은 회차는 대기 모달 안 열림",
+          js(c, "UI.view.wait") is None and "대기 신청을 받지 않아요" in html_of(c), html_of(c)[-200:])
+    c.eval("__mock.db.rounds[0].status='voting';")
+    run(c, "reload")
+    card1 = card_html(c, "r-1")
+    check("진행중 회차엔 대기 버튼 없음", "대기 신청하기" not in card1 and "이 일정 신청하기" in card1, card1[-300:])
+    run(c, "wait-open", **{"data-id": "r-1"})
+    check("진행중 회차는 대기 모달도 차단", js(c, "UI.view.wait") is None)
+    c.eval("__mock.db.rounds[0].status='open'; __mock.db.rounds[0].date='2026-01-05';")
+    run(c, "reload")
+    card1 = card_html(c, "r-1")
+    check("지난 회차엔 대기 버튼 없음", "대기 신청하기" not in card1 and "이 일정 신청하기" in card1, card1[-300:])
+    c.eval("__mock.db.rounds[0].date='2027-01-10';")
+    run(c, "reload")
+    check("다시 다가오는 회차 → 대기 버튼", "대기 신청하기" in card_html(c, "r-1"))
+    c.eval("__mock.addApp({id:'a-11x', round_id:'r-2', type:'11', name:'촬영확정', gender:'F', age:29,"
+           " confirmed:true, paid:true});")
+    run(c, "reload")
+    c.eval("UI.view.applyNoticeAck = true; UI.view.tab = '11'; UI.view.applyStep = 3; UI.view.apply.roundId = '';"
+           " UI.view.apply.birthYear = '1997'; UI.go('apply'); UI.render();")
+    h = html_of(c)
+    check("1:1 은 정원이 차도 대기 버튼 없음", "1:1 촬영" in h and "대기 신청하기" not in h, h[:300])
+    c.eval("UI.view.tab = '44'; UI.view.applyStep = 1;")
+
+    print("\n[운영자 — 대기자 명단은 로그인한 운영자만]")
+    c.eval("sessionStorage.clear(); location.search='?mode=admin'; location.hash='';"
+           " UI.view.adminEmail='owner@numelti.com'; UI.view.adminPw='numelti-pw-1234';")
+    run(c, "admin-login")
+    run(c, "admin-round", **{"data-id": "r-1"})
+    run(c, "admin-tab", **{"data-tab": "wait"})
+    h = html_of(c)
+    check("대기자 탭", 'data-tab="wait"' in h and "대기자" in h, h[:400])
+    check("대기자 이름·연락처", "김대기" in h and "010-9999-8888" in h, h[:800])
+    check("신청 시각 표시", re.search(r"\d{2}-\d{2} \d{2}:\d{2}", h) is not None, h[:800])
+    check("정원/확정/대기 숫자", "정원 <b>8</b>" in h and '<span class="wait">대기 4명</span>' in h, h[:900])
+    check("확정으로 올리기 버튼", 'data-act="admin-wait-promote"' in h)
+    check("자동 발송하지 않음 안내", "자동 발송은 하지 않아요" in h)
+    wid = js(c, "__mock.db.waitlist.filter(function(w){return w.name==='김대기' && w.round_id==='r-1';})[0].id")
+    run(c, "admin-wait-promote", **{"data-id": wid})
+    prow = js(c, "__mock.db.waitlist.filter(function(w){return w.id===" + json.dumps(wid) + ";})[0]")
+    check("확정으로 올리기 → promoted", prow["status"] == "promoted" and bool(prow["promoted_at"]), prow)
+    check("확정 안내 토스트", "본 신청 링크를 보내 주세요" in html_of(c), html_of(c)[-200:])
+    h = html_of(c)
+    check("확정 안내함 배지", "확정 안내함" in h, h[:600])
+    check("본 신청 링크 복사 버튼", ('data-act="admin-wait-copy" data-id="' + wid + '"') in h, h[:800])
+    check("대기 인원 감소(3명)", '<span class="wait">대기 3명</span>' in h, h[:500])
+    run(c, "admin-wait-copy", **{"data-id": wid})
+    check("확정 안내 문구 복사 토스트", "확정 안내 문구를 복사했어요" in html_of(c))
+    run(c, "admin-wait-restore", **{"data-id": wid})
+    check("대기로 되돌리기", js(c, "__mock.db.waitlist.filter(function(w){return w.id===" + json.dumps(wid)
+                                     + ";})[0].status") == "waiting")
+    run(c, "admin-wait-del", **{"data-id": wid})
+    check("대기자 삭제", js(c, "__mock.db.waitlist.filter(function(w){return w.id===" + json.dumps(wid)
+                                 + ";}).length") == 0)
+
+    print("\n[운영자 — 확정자 목록 · 확정 토글]")
+    run(c, "admin-tab", **{"data-tab": "selected"})
+    h = html_of(c)
+    n_sel = js(c, "UI._internal.selectedList().length")
+    check("확정자 탭 · 인원", ("확정자 %d명" % n_sel) in h and n_sel > 0, (n_sel, h[:300]))
+    check("확정자 이름·전화번호", "이준호" in h and "010-1000-0002" in h, h[:600])
+    check("신청 시각 표시", re.search(r"\d{2}-\d{2} \d{2}:\d{2}", h) is not None, h[:600])
+    check("연락처 전체 복사 버튼", 'data-act="admin-selected-copy"' in h)
+    check("확정 문자 문안 미리보기",
+          "안녕하세요, 누멜티 소개팅입니다." in h and "250537-04-008302" in h, h[:2000])
+    check("문안 — 일정·장소·금액·기한",
+          "일정:" in h and "장소:" in h and "30,000원" in h and "입금 기한" in h, h[:2000])
+    run(c, "admin-message", **{"data-id": "r-1"})
+    m = modal_html(c)
+    check("문안 모달", "확정 문자 문안" in m and "국민은행 250537-04-008302" in m, m[:600])
+    run(c, "admin-message-copy", **{"data-id": "r-1", "data-name": "이준호"})
+    check("문안 복사 토스트", "확정 문자 문안을 복사했어요" in html_of(c), html_of(c)[-200:])
+    run(c, "msg-close")
+    check("문안 모달 닫힘", "확정 문자 문안" not in modal_html(c))
+    run(c, "admin-selected-copy")
+    check("연락처 전체 복사 토스트", "연락처를 복사했어요" in html_of(c), html_of(c)[-200:])
+
+    run(c, "admin-tab", **{"data-tab": "apps"})
+    h = html_of(c)
+    check("신청자 행에 확정 버튼", 'data-act="admin-confirm"' in h and ">확정</button>" in h, h[:500])
+    a_tog = js(c, "__mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].id")
+    n_before = js(c, "UI._internal.selectedList().length")
+    run(c, "admin-confirm", **{"data-id": a_tog})
+    check("확정 토글 → confirmed", js(c, "__mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].confirmed") is True)
+    check("확정 토스트", "확정했어요" in html_of(c), html_of(c)[-200:])
+    check("확정자 수 +1", js(c, "UI._internal.selectedList().length") == n_before + 1)
+    run(c, "admin-confirm", **{"data-id": a_tog})
+    check("확정 취소 → confirmed false",
+          js(c, "__mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].confirmed") is False)
+    check("확정 취소 토스트", "확정을 취소했어요" in html_of(c), html_of(c)[-200:])
+
+    print("\n[회귀 — 번호 셀렉트를 눌러도 배정이 풀리지 않는다]")
+    run(c, "admin-tab", **{"data-tab": "apps"})
+    run(c, "admin-unassign", **{"data-id": "a-m4"})
+    check("준비 — 남자 4번 미배정",
+          js(c, "__mock.db.applications.filter(function(a){return a.id==='a-m4';})[0].number") is None)
+    c.eval("__mock.clearCalls(); UI.view.toast=''; UI.render();")
+    click(c, "SELECT", **{"data-act": "admin-assign", "data-id": "a-m4", "value": ""})
+    check("select 클릭만으로는 PATCH 없음", len(patch_calls(c, "a-m4")) == 0, patch_calls(c, "a-m4"))
+    check("select 클릭만으로는 해제 토스트 없음", "배정을 해제했어요" not in html_of(c), html_of(c)[-200:])
+    check("click 후에도 DB 는 미배정",
+          js(c, "__mock.db.applications.filter(function(a){return a.id==='a-m4';})[0].number") is None)
+    change(c, "SELECT", **{"data-act": "admin-assign", "data-id": "a-m4", "value": "4"})
+    check("change 후 번호가 저장됨",
+          js(c, "__mock.db.applications.filter(function(a){return a.id==='a-m4';})[0].number") == 4,
+          js(c, "__mock.db.applications.filter(function(a){return a.id==='a-m4';})[0]"))
+    check("배정 토스트", "번호를 배정했어요" in html_of(c), html_of(c)[-200:])
+    c.eval("__mock.clearCalls();")
+    run(c, "admin-tab", **{"data-tab": "place"})
+    click(c, "SELECT", **{"data-act": "admin-assign-slot", "data-gender": "M", "data-num": "2", "value": ""})
+    check("좌석 셀렉트 클릭만으로도 PATCH 없음",
+          len([x for x in js(c, "__mock.calls") if x["method"] == "PATCH" and "applications" in x["url"]]) == 0)
+    run(c, "admin-tab", **{"data-tab": "apps"})
+    c.eval("(function(){ var el=__stub('t'); el.tagName='INPUT'; el.setAttribute('data-act','admin-paid');"
+           " el.setAttribute('data-id','a-m4'); el.checked=false; UI._internal.onClick({target:el}); })()")
+    drain(c)
+    check("입금 체크는 click 으로도 반영(체크박스)",
+          js(c, "__mock.db.applications.filter(function(a){return a.id==='a-m4';})[0].paid") is False)
+
+    print("\n[대기 기능 — 마이그레이션 SQL 미실행 시 폴백]")
+    c.eval("__mock.setMissingRpc('get_round_waitlist_counts', true);")
+    run(c, "admin-logout")
+    run(c, "reload")
+    h = html_of(c)
+    card1 = card_html(c, "r-1")
+    check("집계 RPC 가 없으면 대기 버튼 없음", "대기 신청하기" not in h, h[:200])
+    check("예전처럼 일반 신청 버튼", "이 일정 신청하기" in card1, card1[-300:])
+    check("사이트는 그대로 뜬다", "다가오는 일정" in h)
+    c.eval("__mock.setMissingRpc('get_round_waitlist_counts', false);")
+    run(c, "reload")
+    check("SQL 실행 후 대기 버튼 복귀", "대기 신청하기" in card_html(c, "r-1"))
+
+    print("\n[결제 순서 — 신청·확인 화면에 계좌가 없다]")
+    c.eval("UI.view.submitted = null; UI.view.applyNoticeAck = true; UI.view.tab='44'; UI.view.applyStep=1;"
+           " UI.view.apply.roundId=''; UI.go('apply'); UI.render();")
+    for step in range(1, 6):
+        c.eval("UI.view.applyStep = %d; UI.render();" % step)
+        h = html_of(c)
+        check("%d단계 신청서에 계좌 없음" % step,
+              "국민은행" not in h and "250537" not in h and "입금자명" not in h, h[:300])
+    c.eval("UI.go('intro'); UI.render();")
+    h = html_of(c)
+    check("소개 화면에도 계좌 없음", "국민은행" not in h and "250537" not in h)
+    check("소개 화면 참가비 문구", "참가비 30,000원" in h)
+    c.eval("__mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].confirmed=false;"
+           " __mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].paid=false;")
+    c.eval("UI.view.entry=null; UI.view.joinCode=''; UI.go('vote'); UI.view.entryRoundId='r-1';"
+           " UI.view.entryName='홍길동'; UI.view.entryPhone='5678';")
+    run(c, "entry-common")
+    h = html_of(c)
+    check("미확정 신청자 — 신청 확인 내역", "신청 확인 내역" in h, h[:300])
+    check("미확정 신청자 화면에 계좌 없음", "국민은행" not in h and "250537" not in h, h[:500])
+    check("미확정 신청자는 선발 결과 대기", "선발 결과 대기" in h, h[:700])
+
     print("\n[원본 파일에 남은 흔적 검사]")
     raw = open(HTML, encoding="utf-8").read()
     check("샘플 데이터 없음", "김도윤" not in raw and "a-m1" not in raw)
@@ -808,6 +1079,11 @@ def main():
     check("Storage 버킷 이름 포함", "applicant-photos" in raw)
     check("SMS 모듈 포함", "var SMS = (function ()" in raw and "RecaptchaVerifier" in raw)
     check("테스트 대역은 window 플래그로만", "__NUMELTI_MOCK_SMS__" in raw and "mock" in raw)
+    check("대기 신청 기능 포함", "대기 신청하기" in raw and "rest/v1/waitlist" in raw
+          and "get_round_waitlist_counts" in raw and "check_waitlist_duplicate" in raw)
+    check("select 는 click 위임에서 제외", "if (isSelectEl(el)) return;" in raw)
+    check("확정 문자 문안 포함", "누멜티 소개팅입니다" in raw and "selectMessage" in raw)
+    check("합격이라는 단어 없음", "합격" not in raw)
 
     print(f"\n결과: {passed} 통과 / {failed} 실패")
     return 1 if failed else 0

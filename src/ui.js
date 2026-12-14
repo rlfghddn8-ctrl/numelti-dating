@@ -28,6 +28,7 @@ var UI = (function () {
     tab: '44',
     ready: false, loading: false, loadError: '', busy: '',
     rounds: [], seats: {}, ageStats: [], ageOpen: {},
+    waiting: {}, waitReady: false, wait: null,
     applyConfirm: null, applyNoticeAck: false,
 
     /* 5단계 신청서 상태 */
@@ -37,14 +38,14 @@ var UI = (function () {
     submitting: false, submitted: null,
     adminEmail: '', adminPw: '', adminError: '', adminBusy: false,
     adminRounds: [], adminRoundId: null, adminTab: 'rounds',
-    adminApps: [], adminVotes: [], adminInterests: [],
+    adminApps: [], adminVotes: [], adminInterests: [], adminWait: [],
     roundForm: {}, roundError: '', roundFormMode: 'create', roundFormOpen: false,
 
     joinCode: '', entryRoundId: '', entryName: '', entryPhone: '',
     entryError: '', entryLoading: false, entry: null,
     memo: {}, votePick: null, resultOpen: false,
 
-    qr: null, printSheet: false, toast: ''
+    qr: null, printSheet: false, toast: '', msg: null
   };
   var booted = false;
 
@@ -105,11 +106,38 @@ var UI = (function () {
     return null;
   }
   function adminRoundOf(id) { return roundOf(id, view.adminRounds); }
+  function waitOf(id) {
+    for (var i = 0; i < view.adminWait.length; i++) if (view.adminWait[i].id === id) return view.adminWait[i];
+    return null;
+  }
+  /* 대기자에게 보낼 본 신청 링크 (신청서 화면) */
+  function applyLink() { return baseUrl() + '#apply'; }
   function appOf(id) {
     for (var i = 0; i < view.adminApps.length; i++) if (view.adminApps[i].id === id) return view.adminApps[i];
     return null;
   }
 function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 0 }; }
+  /* 회차별 대기 신청 인원 (공개 집계 숫자 하나) */
+  function waitCountOf(roundId) { return Number(view.waiting[roundId] || 0); }
+  /* 정원이 찬 다가오는 회차인가 — '대기 신청하기' 버튼 조건 */
+  function waitModeFor(round) {
+    if (!view.waitReady) return false;
+    return Core.waitMode(round, seatsFor(round), new Date());
+  }
+  /* 정원 / 확정 / 대기 — 한눈에 보이는 숫자 줄 */
+  function summaryHtml(cap, confirmed, waiting) {
+    return '<div class="seat-summary">' +
+      '<span>정원 <b>' + cap + '</b></span>' +
+      '<span class="dot">·</span>' +
+      '<span>확정 <b>' + confirmed + '</b></span>' +
+      (Number(waiting) > 0
+        ? '<span class="dot">·</span><span class="wait">' + esc(Core.waitLabel(waiting)) + '</span>'
+        : '') +
+      '</div>';
+  }
+  function seatSummary(r) {
+    return summaryHtml(Core.capOf(r), Core.confirmedCount(seatsFor(r)), waitCountOf(r.id));
+  }
   /* 일정 카드의 '참가자 나이 보기' — 성별 · 출생연도별 확정 인원 */
   function ageStatsOf(roundId, gender) {
     return Core.ageStatsFor(view.ageStats, roundId, gender, new Date());
@@ -218,10 +246,14 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     view.loading = true; view.loadError = '';
     render();
     try {
-      var res = await Promise.all([API.listRounds(), API.seatCounts(), API.ageStats()]);
+      var res = await Promise.all([API.listRounds(), API.seatCounts(), API.ageStats(),
+        API.waitlistCounts().then(function (c) { return c; }, function () { return null; })]);
       view.rounds = res[0] || [];
       view.seats = res[1] || {};
       view.ageStats = res[2] || [];
+      /* 대기 집계 RPC 가 없으면(마이그레이션 SQL 미실행) 대기 버튼 없이 예전처럼 동작한다 */
+      view.waiting = res[3] || {};
+      view.waitReady = !!res[3];
       view.ready = true;
     } catch (e) {
       view.loadError = e.message || '일정을 불러오지 못했어요.';
@@ -294,11 +326,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
 
   async function loadAdminRound(id, noRender) {
     var res = await Promise.all([
-      API.adminApplications(id), API.adminVotes(id), API.adminInterests(id)
+      API.adminApplications(id), API.adminVotes(id), API.adminInterests(id), API.adminWaitlist(id)
     ]);
     view.adminApps = res[0] || [];
     view.adminVotes = res[1] || [];
     view.adminInterests = res[2] || [];
+    view.adminWait = res[3] || [];
     if (!noRender) render();
   }
 
@@ -382,7 +415,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
     var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type !== '11'; });
     var html = '<section class="sec"><h2 class="sec-title">다가오는 일정 · 남은 자리</h2>' +
-      '<p class="sec-sub">입금 확인된 자리만큼 실시간으로 줄어요. 다 차면 다음 회차로 안내드려요.</p>';
+      '<p class="sec-sub">입금 확인된 자리만큼 실시간으로 줄어요. 정원이 다 차면 대기 신청을 받아요.</p>';
     if (!rounds.length) {
       html += '<div class="card mt16 center muted">지금은 모집 중인 일정이 없어요. 다음 회차를 기다려 주세요.</div>';
     }
@@ -394,18 +427,24 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var is11 = r.type === '11';
     var cap = is11 ? 1 : 4;
     var leftM = Math.max(0, cap - s.M), leftF = Math.max(0, cap - s.F);
-    var badge = r.status === 'open' ? '잔여 일정' : r.status === 'voting' ? '진행 중' : '결과 공개';
-    return '<div class="round-card is-clickable" data-act="round-open" data-id="' + esc(r.id) + '">' +
+    var wait = waitModeFor(r);
+    var badge = r.status !== 'open' ? (r.status === 'voting' ? '진행 중' : '결과 공개')
+      : (wait ? '정원 마감' : '잔여 일정');
+    return '<div class="round-card is-clickable' + (wait ? ' is-full' : '') + '" data-act="round-open" data-id="' + esc(r.id) + '">' +
       '<div class="rc-top"><div><div class="rc-title">' + esc(Core.util.dateLabel(r.date)) + ' ' +
       (is11 ? '1:1 촬영' : '4:4 소개팅') + '</div>' +
       '<div class="rc-when">🕑 ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
-      '<span class="rc-badge">' + badge + '</span></div>' +
+      '<span class="rc-badge' + (wait ? ' full' : '') + '">' + badge + '</span></div>' +
       (is11 ? '<p class="tiny muted mt12">촬영 40~60분 · 참가비 무료 · 편집본 누멜티 채널 업로드</p>' : '') +
       '<div class="seats">' +
       seatBar('여자', leftF, s.F, cap) + seatBar('남자', leftM, s.M, cap) +
       '</div>' +
+      seatSummary(r) +
       ageBlock(r) +
-      '<button class="rc-btn" data-act="intro-apply" data-id="' + esc(r.id) + '">이 일정 신청하기</button>' +
+      (wait
+        ? '<button class="rc-btn wait" data-act="wait-open" data-id="' + esc(r.id) + '">대기 신청하기</button>' +
+          '<p class="tiny muted center mt8">정원이 다 찼어요. 대기 신청을 남겨 두면 자리가 났을 때 운영자가 순서대로 연락드려요.</p>'
+        : '<button class="rc-btn" data-act="intro-apply" data-id="' + esc(r.id) + '">이 일정 신청하기</button>') +
       '</div>';
   }
   /* 참가자 나이 보기 — 게이지 아래 구분선 + 접이식(기본 접힘) */
@@ -475,7 +514,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       ['인원이 다 차지 않으면 어떻게 되나요?', '성비가 맞춰지지 않으면 전액 환불해 드리고, 다음 회차 우선권을 드려요. 확정 전에 안내드립니다.'],
       ['혼자 가도 괜찮나요?', '대부분 혼자 오세요. 도착하면 운영자가 번호표를 드리고 자리를 안내해 드려요.'],
       ['나이 기준이 있나요?', '20대 후반~30대 초반을 중심으로 모집해요. 신청서 내용을 보고 회차별로 성비와 나이대를 맞춰요.'],
-      ['참가비와 환불은 어떻게 되나요?', '참가비 30,000원을 신청할 때 전액 입금하면 확정돼요. 행사 3일 전까지 100% 환불, 2일 전부터와 당일 취소·노쇼는 환불이 어려워요.'],
+      ['참가비와 환불은 어떻게 되나요?', '신청은 무료예요. 회차별 성비·나이대를 보고 선발되면 문자로 입금 안내(참가비 30,000원)를 드려요. 행사 3일 전까지 100% 환불, 2일 전부터와 당일 취소·노쇼는 환불이 어려워요.'],
       ['투표와 매칭은 어떻게 이뤄지나요?', '현장에서 받은 QR로 입장해 마지막에 번호로 투표해요. 서로 선택하면 연락처가 열려요. 매칭이 안 돼도 나를 선택한 사람이 있으면 알려드려요.'],
       ['술을 마셔야 하나요?', '아니요. 술 없이 진행하고, 누멜티 쉐이크와 디저트를 함께 나눠요.']
     ];
@@ -645,6 +684,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var s = seatsFor(r);
     var cap = is11 ? 1 : 4;
     var limit = Core.roundAgeLimitLabel(r);
+    /* 정원이 찬 다가오는 회차는 고를 수 없고, 대기 신청만 받는다 */
+    var wait = fit.ok && !on && waitModeFor(r);
+    var selectable = fit.ok && !wait;
     var body = '';
     if (is11) {
       body = '<p class="tiny muted mt12">촬영 40~60분 · 참가비 무료 · 편집본 누멜티 채널 업로드</p>';
@@ -652,21 +694,24 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       body = '<div class="seats">' +
         seatBar('여자', Math.max(0, cap - s.F), s.F, cap) +
         seatBar('남자', Math.max(0, cap - s.M), s.M, cap) +
-        '</div>' + ageBlock(r);
+        '</div>' + seatSummary(r) + ageBlock(r);
     }
-    return '<div class="pick-card' + (on ? ' on' : '') + (fit.ok ? '' : ' off') + '"' +
-      (fit.ok ? ' data-act="round-pick" data-id="' + esc(r.id) + '"' : '') + '>' +
+    return '<div class="pick-card' + (on ? ' on' : '') + (fit.ok ? '' : ' off') + (wait ? ' full' : '') + '"' +
+      (selectable ? ' data-act="round-pick" data-id="' + esc(r.id) + '"' : '') + '>' +
       '<div class="rc-top"><div><div class="rc-title">' + esc(Core.util.dateLabel(r.date)) + ' ' +
       (is11 ? '1:1 촬영' : '4:4 소개팅') + '</div>' +
       '<div class="rc-when">🕑 ' + esc(r.time) + '–' + esc(r.endTime) + ' · ' + esc(r.place) + '</div></div>' +
       (on ? '<span class="pick-badge on">✓ 선택됨</span>'
-        : (fit.ok ? '' : '<span class="pick-badge off">선택 불가</span>')) + '</div>' +
+        : (fit.ok ? (wait ? '<span class="pick-badge full">정원 마감</span>' : '')
+          : '<span class="pick-badge off">선택 불가</span>')) + '</div>' +
       (limit ? '<p class="tiny muted mt8">참가 가능 출생연도 · <b>' + esc(limit) + '</b></p>' : '') +
       body +
-      (fit.ok
-        ? '<button type="button" class="rc-btn' + (on ? ' on' : '') + '" data-act="round-pick" data-id="' + esc(r.id) + '">' +
-          (on ? '이 일정으로 선택됨' : '이 일정으로 신청하기') + '</button>'
-        : '<p class="off-note">' + esc(fit.reason) + (limit ? ' (' + esc(limit) + ')' : '') + '</p>') +
+      (!fit.ok
+        ? '<p class="off-note">' + esc(fit.reason) + (limit ? ' (' + esc(limit) + ')' : '') + '</p>'
+        : (wait
+          ? '<button type="button" class="rc-btn wait" data-act="wait-open" data-id="' + esc(r.id) + '">대기 신청하기</button>'
+          : '<button type="button" class="rc-btn' + (on ? ' on' : '') + '" data-act="round-pick" data-id="' + esc(r.id) + '">' +
+            (on ? '이 일정으로 선택됨' : '이 일정으로 신청하기') + '</button>')) +
       '</div>';
   }
 
@@ -724,7 +769,10 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div>' +
       '<p class="tiny muted center mt12">' + (is11
         ? '촬영 일정은 확정 후 개별 안내드려요.'
-        : '신청 후 참가비 ' + money(30000) + '을 입금하면 확정됩니다.') + '</p>';
+        : '참가비 ' + money(30000) + ' · 선발 확정 후 안내') + '</p>' +
+      (!is11
+        ? '<p class="tiny muted center mt8">신청은 무료예요. 선발 기준에 부합하지 않으면 선발되지 않을 수 있고,<br>선발되지 않은 분에게는 비용이 청구되지 않아요.</p>'
+        : '');
   }
   function photoSlot(slot, st) {
     var inner;
@@ -763,11 +811,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<li>신청서 내용을 보고 회차별로 성비·나이대를 맞춰요.</li>' +
       '<li>인원이 모자라거나 성비가 맞지 않으면 그 회차는 진행하지 않을 수 있어요.</li>' +
       '<li>참가가 확정되지 않았거나 성비가 맞지 않아 진행이 어려우면 <b>참가비를 100% 환불</b>해 드려요.</li>' +
-      '<li>확정 여부와 입금 안내는 개별로 연락드려요.</li>' +
+      '<li>선발되지 않은 분에게는 <b>비용이 청구되지 않아요</b>(신청은 무료).</li>' +
+      '<li>확정 여부와 입금 안내는 선발된 분께 개별로 연락드려요.</li>' +
       '</ul></div></details>' +
       '<div class="notice-info">' +
       noticeRow('나이', ages) +
-      noticeRow('참가비', is11 ? '무료 (유튜브 촬영 콘텐츠)' : money(30000) + ' (남녀 동일)') +
+      noticeRow('참가비', is11 ? '무료 (유튜브 촬영 콘텐츠)' : money(30000) + ' · 선발 확정 후 안내') +
       noticeRow('장소', is11 ? '서울대입구역 부근 스튜디오 (확정 후 개별 안내)' : '서울대입구역 부근 (확정 후 개별 안내)') +
       noticeRow('시간', is11 ? '촬영 40~60분 (일정 참고)' : '회차별 약 2시간 진행 (일정 참고)') +
       '</div>' +
@@ -782,17 +831,6 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function field(label, input, required, full) {
     return '<label class="field' + (full ? ' full' : '') + '"><span class="lbl">' + label +
       (required ? ' <b>*</b>' : '') + '</span>' + input + '</label>';
-  }
-  function bankBox(fee, name, is11) {
-    if (is11) {
-      return '<div class="bank mt16"><div class="tiny" style="font-weight:800;color:var(--brown)">촬영 콘텐츠는 참가비가 없어요</div>' +
-        '<p class="small mt8">일정 확정 후 개별 연락드립니다.</p></div>';
-    }
-    return '<div class="bank mt16"><div class="tiny" style="font-weight:800;color:var(--brown)">참가비 ' + money(fee) + ' 입금 안내</div>' +
-      '<div class="amt mt8">' + money(fee) + '</div>' +
-      '<div class="acct">국민은행 250537-04-008302 · 예금주 길홍우(뜨물)</div>' +
-      '<p class="tiny muted mt8">입금자명은 신청자 이름과 똑같이 적어 주세요(' + esc(name || '') + ').<br>' +
-      '참가비 전액 입금 확인 후 참가가 최종 확정됩니다. (현장 추가 결제 없음)</p></div>';
   }
   function refundRules() {
     return '<div class="form-note mt16"><b>환불 규정</b>' +
@@ -819,9 +857,13 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       (app.mbti ? '<div class="kv"><span>MBTI</span><b>' + esc(app.mbti) + '</b></div>' : '') +
       (app.ideal ? '<div class="kv"><span>한 줄 이상형</span><b>' + esc(app.ideal) + '</b></div>' : '') +
       (app.photoUrls && app.photoUrls.length ? '<div class="kv"><span>본인 사진</span><b>' + app.photoUrls.length + '장 접수</b></div>' : '') +
-      '<div class="kv"><span>상태</span><b>입금 확인 대기</b></div>' +
+      '<div class="kv"><span>상태</span><b>선발 결과 대기</b></div>' +
       (is11 ? '<div class="kv"><span>촬영 동의</span><b>' + (app.consentMedia ? '완료' : '미완료') + '</b></div>' : '') +
-      bankBox(round ? round.fee : (is11 ? 0 : 30000), app.name, is11) +
+      '<div class="form-note mt16"><b>' + (is11 ? '촬영 일정은 확정 후 개별로 안내드려요' : '참가비는 선발 확정 후에 안내드려요') + '</b><br>' +
+      (is11
+        ? '촬영 콘텐츠는 참가비가 없어요.'
+        : '신청은 무료예요. 회차 성비와 나이대를 보고 선발되면 문자로 안내드립니다.<br>선발되지 않은 분에게는 비용이 청구되지 않아요.') +
+      '</div>' +
       refundRules() +
       '<div class="form-note mt16"><b>투표·매칭 입장</b><br>현장에 붙은 QR(또는 공통 링크)로 들어가 <b>이름 + 휴대폰 뒷 4자리</b>를 입력하면 입장돼요. 본 행사 입장은 시작 30분 전부터 열려요.</div>' +
       '<div class="row mt24" style="justify-content:center">' +
@@ -860,6 +902,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       adminTabs(round) +
       (view.adminTab === 'rounds' ? adminRounds(round) : '') +
       (view.adminTab === 'apps' ? adminApps(round) : '') +
+      (view.adminTab === 'selected' ? adminSelected(round) : '') +
+      (view.adminTab === 'wait' ? adminWaiting(round) : '') +
       (view.adminTab === 'place' ? adminPlace(round) : '') +
       (view.adminTab === 'match' ? adminMatch(round) : '') +
       '</div>';
@@ -914,7 +958,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div></div>';
   }
   function adminTabs(round) {
-    var tabs = [['rounds', '회차'], ['apps', '신청자 ' + view.adminApps.length], ['place', '배치 · 입장 QR'], ['match', '매칭 현황']];
+    var waitRows = (view.adminWait || []).filter(function (w) { return w.status === 'waiting'; }).length;
+    var tabs = [['rounds', '회차'], ['apps', '신청자 ' + view.adminApps.length],
+      ['selected', '확정자 ' + selectedList().length],
+      ['wait', '대기자' + (waitRows ? ' ' + waitRows : '')],
+      ['place', '배치 · 입장 QR'], ['match', '매칭 현황']];
     return '<div class="admin-tabs">' + tabs.map(function (t) {
       return '<button class="' + (view.adminTab === t[0] ? 'on' : '') + '" data-act="admin-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div>';
@@ -950,6 +998,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<div class="stat"><div class="n">' + st.paid + '</div><div class="l">입금</div></div>' +
       '<div class="stat"><div class="n">' + st.votes + '/' + (st.assigned || 8) + '</div><div class="l">투표 제출</div></div>' +
       '</div>' +
+      summaryHtml(Core.capOf(round), st.confirmed,
+        (view.adminWait || []).filter(function (w) { return w.status === 'waiting'; }).length) +
       '<div class="divider"></div>' +
       '<div class="kv"><span>날짜</span><b>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</b></div>' +
       '<div class="kv"><span>장소</span><b>' + esc(round.place) + '</b></div>' +
@@ -1025,7 +1075,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
         '<span class="sub">이유: ' + esc(a.whyApply || '-') + '</span>' +
         '<span class="sub">' + avoidLabel + '알레르기: ' + esc(a.allergies) + '</span></td>' +
         '<td><select data-act="admin-assign" data-id="' + esc(a.id) + '">' + numOptions + '</select>' +
-        (a.confirmed ? '<span class="sub" style="color:var(--ok)">확정</span>' : '') + '</td>' +
+        '<button class="btn ' + (a.confirmed ? 'quiet settle-btn' : 'primary settle-btn') + '" data-act="admin-confirm" data-id="' + esc(a.id) + '">' +
+        (a.confirmed ? '확정 취소' : '확정') + '</button>' +
+        (a.confirmed ? '<span class="sub" style="color:var(--ok)">확정됨</span>' : '') + '</td>' +
         '<td><button class="btn quiet sm" data-act="admin-delapp" data-id="' + esc(a.id) + '" title="삭제">×</button></td>' +
         '</tr>';
     });
@@ -1038,6 +1090,99 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       return '<button type="button" class="thumb" data-act="admin-photo" data-id="' + esc(a.id) + '" data-i="' + i + '" title="사진 ' + (i + 1) + '">' +
         '<img src="' + esc(u) + '" alt="본인 사진 ' + (i + 1) + '"></button>';
     }).join('') + '</div>';
+  }
+
+  /* ---------- 운영자: 확정자 목록 (선발 확정 · 문자 보내기용) ----------
+     이름·전화번호는 로그인한 운영자만 본다. 문자는 운영자가 자기 휴대폰으로 직접 보낸다(자동 발송 없음). */
+  function selectedList() {
+    return (view.adminApps || []).filter(function (a) { return a.confirmed; });
+  }
+  function contactsText(list) {
+    return (list || []).map(function (a) {
+      return a.name + ' ' + (Core.util.formatPhone(a.phone) || a.phone);
+    }).join('\n');
+  }
+  function adminSelected(round) {
+    var list = selectedList();
+    var contacts = contactsText(list);
+    var html = '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">확정자 ' + list.length + '명</div>' + statusPill(round) + '</div>' +
+      '<p class="card-sub">확정된 분들입니다. 연락처를 복사해 문자 앱에 붙여넣고, 문안을 보내 입금을 안내하세요. <b>문자는 직접 보내요(자동 발송 없음)</b>.</p>' +
+      '<div class="mt12">' + summaryHtml(Core.capOf(round), Core.confirmedCount(Core.seatsOf(view.adminApps, round.id)), list.length) + '</div>' +
+      '<div class="row mt12">' +
+      '<button class="btn ghost sm" data-act="admin-selected-copy">연락처 전체 복사</button>' +
+      '<button class="btn primary sm" data-act="admin-message" data-id="' + esc(round.id) + '">확정 문자 문안</button>' +
+      '</div></div>';
+    if (!list.length) {
+      return html + '<div class="card mt16 center muted">아직 확정된 신청자가 없어요. 신청자 탭에서 [확정]을 누르면 여기에 쌓입니다.</div>';
+    }
+    html += '<div class="card mt16"><div class="table-wrap"><table class="tbl"><thead><tr>' +
+      '<th>성별</th><th>이름</th><th>전화번호</th><th>신청 시각</th><th>입금 · 번호</th><th></th></tr></thead><tbody>';
+    list.forEach(function (a) {
+      var stamp = String(a.createdAt || '').replace('T', ' ').slice(5, 16);
+      html += '<tr>' +
+        '<td>' + esc(Core.util.genderLabel(a.gender)) +
+        (a.number != null ? '<span class="sub">' + esc(Core.util.numLabel(a.gender, a.number)) + '</span>' : '<span class="sub">번호 미배정</span>') + '</td>' +
+        '<td class="name">' + esc(a.name) + '<span class="sub">' + esc(ageText(a)) + (a.mbti ? ' · ' + esc(a.mbti) : '') + '</span></td>' +
+        '<td>' + esc(Core.util.formatPhone(a.phone) || a.phone) + '</td>' +
+        '<td class="tiny muted">' + esc(stamp || '-') + '</td>' +
+        '<td>' + (a.paid ? '<span class="badge ok">입금 확인</span>' : '<span class="badge warn">입금 전</span>') +
+        (a.number != null ? '<span class="sub">' + esc(Core.util.numLabel(a.gender, a.number)) + '</span>' : '') + '</td>' +
+        '<td><div class="row" style="gap:6px">' +
+        '<button class="btn quiet sm" data-act="admin-copy-phone" data-id="' + esc(a.id) + '">번호 복사</button>' +
+        '<button class="btn ghost sm" data-act="admin-message-one" data-id="' + esc(a.id) + '">문안</button>' +
+        '</div></td></tr>';
+    });
+    return html + '</tbody></table></div></div>' +
+      '<div class="card mt16"><div class="card-title">확정 문자 문안 (미리보기)</div>' +
+      '<p class="card-sub">이름을 비우면 공통 문안으로 보낼 수 있어요. 복사해서 문자 앱에 붙여넣고 필요하면 고쳐 보내세요.</p>' +
+      '<pre class="msg-text">' + esc(Core.selectMessage(round, '', round.fee)) + '</pre>' +
+      '<div class="row mt12"><button class="btn primary sm" data-act="admin-message-copy" data-id="' + esc(round.id) + '" data-name="">문안 복사</button></div>' +
+      '</div>';
+  }
+
+  /* ---------- 운영자: 대기자 (정원 마감 회차) ----------
+     이름·연락처·신청 시각은 여기(로그인한 운영자)에서만 보인다. */
+  function adminWaiting(round) {
+    var list = view.adminWait || [];
+    var waiting = list.filter(function (w) { return w.status === 'waiting'; });
+    var promoted = list.filter(function (w) { return w.status === 'promoted'; });
+    var st = Core.seatsOf(view.adminApps, round.id);
+    var confirmed = Core.confirmedCount(st);
+    var full = Core.roundIsFull(round, st);
+    var html = '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">대기자</div>' + statusPill(round) + '</div>' +
+      '<p class="card-sub">정원이 다 찬 회차예요. 자리가 나면 대기 순서대로 <b>확정으로 올리기</b>를 누르고, 아래 <b>본 신청 링크</b>를 문자로 보내 주세요. (자동 발송은 하지 않아요)</p>' +
+      summaryHtml(Core.capOf(round), confirmed, waiting.length) +
+      (full ? '' : '<p class="tiny muted mt8">지금은 자리가 남아 있어요 (' + Core.seatsLeftOf(round, st) + '자리). 정원이 차면 자동으로 대기 신청을 받아요.</p>') +
+      '</div>';
+    html += '<div class="card mt16">' +
+      '<div class="row between"><div class="card-title">대기 ' + waiting.length + '명</div>' +
+      (promoted.length ? '<span class="badge ok">확정 안내함 ' + promoted.length + '명</span>' : '') + '</div>';
+    if (!list.length) {
+      return html + '<p class="muted small mt12">아직 대기 신청이 없어요. 정원이 다 차면 신청 화면의 버튼이 「대기 신청하기」로 바뀌고, 여기에 쌓입니다.</p></div>';
+    }
+    html += '<div class="table-wrap mt12"><table class="tbl"><thead><tr>' +
+      '<th>신청 시각</th><th>이름</th><th>연락처</th><th>상태</th><th></th></tr></thead><tbody>';
+    list.forEach(function (w) {
+      var isP = w.status === 'promoted';
+      var state = isP ? '<span class="badge ok">확정 안내함</span>'
+        : (w.status === 'canceled' ? '<span class="badge dim">취소</span>' : '<span class="badge warn">대기 중</span>');
+      var stamp = String(w.createdAt || '').replace('T', ' ').slice(5, 16);
+      html += '<tr>' +
+        '<td class="tiny muted">' + esc(stamp || '-') + '</td>' +
+        '<td class="name">' + esc(w.name) + (isP && w.promotedAt ? '<span class="sub">확정 ' + esc(String(w.promotedAt).replace('T', ' ').slice(5, 16)) + '</span>' : '') + '</td>' +
+        '<td>' + esc(Core.util.formatPhone(w.phone) || w.phone) + '<span class="sub">뒷4 ' + esc(Core.util.last4(w.phone)) + '</span></td>' +
+        '<td>' + state + '</td>' +
+        '<td><div class="row" style="gap:6px">' +
+        (isP
+          ? '<button class="btn ghost sm" data-act="admin-wait-copy" data-id="' + esc(w.id) + '">본 신청 링크 복사</button>' +
+            '<button class="btn quiet sm" data-act="admin-wait-restore" data-id="' + esc(w.id) + '">대기로 되돌리기</button>'
+          : '<button class="btn primary sm" data-act="admin-wait-promote" data-id="' + esc(w.id) + '">확정으로 올리기</button>') +
+        '<button class="btn quiet sm" data-act="admin-wait-del" data-id="' + esc(w.id) + '" title="대기자 삭제">×</button>' +
+        '</div></td></tr>';
+    });
+    return html + '</tbody></table></div></div>';
   }
   function adminPlace(round) {
     var is11 = round.type === '11';
@@ -1223,9 +1368,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   /* ---------- 신청 확인 내역 (본 행사 입장 전) ---------- */
   function previewCard(e) {
     var app = e.app, round = e.round;
-    var is11 = round.type === '11';
     var paid = !!app.paid;
-    var fee = round.fee == null ? 30000 : Number(round.fee);
     var html = '<div class="card preview-card">' +
       '<div class="p-hero"><div class="p-badge">신청 확인 · ' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</div>' +
       '<h2>신청 확인 내역</h2>' +
@@ -1236,10 +1379,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<div class="kv"><span>신청 회차</span><b>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) + '</b></div>' +
       '<div class="kv"><span>장소</span><b>' + esc(round.place) + '</b></div>' +
       (app.number != null ? '<div class="kv"><span>배정 번호</span><b>' + esc(Core.util.numLabel(app.gender, app.number)) + '</b></div>' : '') +
-      '<div class="kv"><span>입금 확인</span><b style="color:' + (paid ? 'var(--ok)' : 'var(--warn)') + '">' +
-      (paid ? '입금 확인 완료 · 참가 확정' : '입금 확인 대기 중') + '</b></div>';
+      '<div class="kv"><span>선발 · 입금</span><b style="color:' + (paid ? 'var(--ok)' : 'var(--warn)') + '">' +
+      esc(Core.applyStateLabel(app, round)) + '</b></div>';
 
-    if (!paid) html += bankBox(fee, app.name, is11);
     html += refundRules();
     html += '<div class="form-note mt16"><b>본 행사 입장은 시작 30분 전부터 열립니다.</b>' +
       (e.opensAt ? '<br>' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(e.opensAt) + '부터 이 화면에서 입장할 수 있어요.' : '') +
@@ -1584,6 +1726,68 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div>';
   }
 
+  /* ---------- 대기 신청 모달 (정원이 찬 회차) ----------
+     이름 · 연락처 · 희망 회차만 받는다. 문자 인증·사진·결제는 없다. */
+  function waitModal() {
+    var w = view.wait;
+    if (!w) return '';
+    var r = roundOf(w.roundId);
+    if (!r) return '';
+    if (w.done) {
+      return '<div class="modal-back" data-act="wait-close"><div class="modal confirm wait-modal" data-stop="1">' +
+        '<div class="confirm-ico" aria-hidden="true">⏳</div>' +
+        '<h3>대기 신청 완료</h3>' +
+        '<p class="small mt8">' + esc(w.name) + '님, 대기 명단에 올렸어요.</p>' +
+        '<div class="warn-box mt12">' + esc(Core.util.dateLabel(r.date)) + ' ' + esc(r.time) + ' · ' + esc(r.place) +
+        '<br>정원이 다 차 있어요. 자리가 나면 운영자가 대기 순서대로 연락드려요.</div>' +
+        '<p class="tiny muted mt12">대기 신청은 무료예요. 지금 하실 결제는 없어요.<br>' +
+        '자리가 확정되면 신청서 작성과 참가비 안내를 따로 보내드려요.</p>' +
+        '<button class="btn primary block mt16" data-act="wait-close">확인</button>' +
+        '</div></div>';
+    }
+    return '<div class="modal-back" data-act="wait-close">' +
+      '<div class="modal wait-modal" data-stop="1">' +
+      '<h3>대기 신청</h3>' +
+      '<p class="small mt8"><b>' + esc(Core.util.dateLabel(r.date)) + ' ' + esc(r.time) + '</b> · ' + esc(r.place) + '</p>' +
+      '<div class="warn-box mt12">이 회차는 정원이 다 찼어요. 대기 신청을 남겨 두면 자리가 났을 때 운영자가 순서대로 연락드려요.' +
+      (waitCountOf(r.id) > 0 ? '<br>지금 대기 ' + waitCountOf(r.id) + '명' : '') + '</div>' +
+      '<div class="form-grid mt16 wait-form">' +
+      field('이름', '<input type="text" data-field="waitName" value="' + esc(w.name) + '" autocomplete="name">', true) +
+      field('전화번호', '<input type="tel" data-field="waitPhone" value="' + esc(w.phone) + '" inputmode="numeric" maxlength="13" autocomplete="tel">' +
+        '<span class="hint">연락받으실 번호예요 (하이픈 없이 숫자만)</span>', true) +
+      '</div>' +
+      (w.error ? '<div class="form-error mt12">' + esc(w.error) + '</div>' : '') +
+      '<button class="btn primary block mt16" data-act="wait-submit"' + (w.busy ? ' disabled' : '') + '>' +
+      (w.busy ? '보내는 중…' : '대기 신청하기') + '</button>' +
+      '<p class="tiny muted mt12">이름 · 연락처만 받아요. 문자 인증과 사진은 자리가 확정된 뒤 신청서에서 해요.<br>' +
+      '지금은 결제할 것이 없어요.</p>' +
+      '<button class="btn quiet sm block mt8" data-act="wait-close">닫기</button>' +
+      '</div></div>';
+  }
+
+  /* ---------- 운영자: 확정 문자 문안 모달 ---------- */
+  function openMessage(roundId, name) {
+    var r = adminRoundOf(roundId);
+    if (!r) { toast('회차를 먼저 선택해 주세요'); return; }
+    view.msg = { roundId: r.id, name: name || '' };
+    render();
+  }
+  function messageModal() {
+    var m = view.msg;
+    if (!m) return '';
+    var r = adminRoundOf(m.roundId);
+    if (!r) return '';
+    return '<div class="modal-back" data-act="msg-close">' +
+      '<div class="modal msg-modal" data-stop="1">' +
+      '<h3>확정 문자 문안</h3>' +
+      '<p class="tiny muted mt8">복사해서 문자 앱에 붙여넣고, 필요하면 이름·금액·기한을 고쳐 보내세요.</p>' +
+      '<pre class="msg-text">' + esc(Core.selectMessage(r, m.name, r.fee)) + '</pre>' +
+      '<div class="row mt16" style="justify-content:center">' +
+      '<button class="btn primary sm" data-act="admin-message-copy" data-id="' + esc(m.roundId) + '" data-name="' + esc(m.name) + '">문안 복사</button>' +
+      '<button class="btn quiet sm" data-act="msg-close">닫기</button>' +
+      '</div></div></div>';
+  }
+
   /* ---------- 신청 단계 모달 (휴대폰 번호 확인 · SMS 인증 · 일정 시간 확인) ---------- */
   function applyModals() {
     if (!view.modal) return '';
@@ -1685,7 +1889,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     else if (view.mode === 'vote') body = voteView();
     else if (view.mode === 'apply') body = applyView();
     else body = introView();
-    appEl.innerHTML = body + qrModal() + applyConfirmModal() + applyModals() + photoViewer() + toastHtml();
+    appEl.innerHTML = body + qrModal() + applyConfirmModal() + applyModals() + waitModal() + messageModal() + photoViewer() + toastHtml();
     try {
       var cls = [];
       if (view.mode === 'admin') cls.push('has-bar');
@@ -1756,6 +1960,44 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       go('apply');
     },
     'entry-landing': function () { view.joinCode = ''; view.entry = null; go('vote'); },
+    /* ----- 대기 신청 (정원 마감 회차) ----- */
+    'wait-open': function (el) {
+      var r = roundOf(el.getAttribute('data-id'));
+      if (!r) return;
+      if (!waitModeFor(r)) { toast('이 회차는 지금 대기 신청을 받지 않아요'); return; }
+      view.wait = { roundId: r.id, name: '', phone: '', error: '', busy: false, done: false };
+      render();
+    },
+    'wait-close': function () { view.wait = null; render(); },
+    'wait-submit': async function () {
+      var w = view.wait;
+      if (!w || w.busy) return;
+      var r = roundOf(w.roundId);
+      if (!r) { view.wait = null; render(); return; }
+      if (!waitModeFor(r)) { w.error = '이 회차는 지금 대기 신청을 받지 않아요.'; render(); return; }
+      var name = String(w.name || '').trim();
+      if (name.length < 2) { w.error = '이름을 두 글자 이상 입력해 주세요'; render(); return; }
+      var phone = Core.util.normalizePhone(w.phone);
+      if (!phone) { w.error = '휴대폰 번호를 정확히 입력해 주세요 (하이픈 없이 숫자만)'; render(); return; }
+      w.busy = true; w.error = '';
+      render();
+      try {
+        var dup = false;
+        try { dup = await API.isWaitlistDuplicate(r.id, phone); } catch (e) { dup = false; }
+        if (dup) {
+          w.error = '이미 이 회차에 대기 신청된 번호예요.';
+        } else {
+          await API.createWaitEntry({ id: Core.util.uid('w'), roundId: r.id, name: name, phone: phone });
+          w.name = name;
+          w.done = true;
+          view.waiting[r.id] = waitCountOf(r.id) + 1;
+        }
+      } catch (e) {
+        w.error = e.message || '대기 신청을 접수하지 못했어요. 잠시 후 다시 시도해 주세요.';
+      }
+      w.busy = false;
+      render();
+    },
     'toast-close': function () { view.toast = ''; render(); },
     'tab': function (el) {
       view.tab = el.getAttribute('data-tab');
@@ -1947,7 +2189,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     },
     'admin-logout': async function () {
       await API.signOut();
-      view.adminRounds = []; view.adminApps = []; view.adminVotes = []; view.adminInterests = [];
+      view.adminRounds = []; view.adminApps = []; view.adminVotes = []; view.adminInterests = []; view.adminWait = [];
       view.adminRoundId = null; view.adminTab = 'rounds'; view.adminError = '';
       toast('로그아웃했어요');
       go('intro');
@@ -2137,10 +2379,32 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
         var patch = { confirmed: !a.confirmed };
         if (a.confirmed && a.number != null) patch.number = null;
         await API.updateApplication(a.id, patch);
-        toast(!a.confirmed ? a.name + '님을 확정했어요' : '확정을 취소했어요');
+        toast(!a.confirmed ? a.name + '님을 확정했어요 · 확정자 탭에서 문자 문안을 보내세요' : a.name + '님 확정을 취소했어요');
         await loadAdmin();
       } catch (e) { toast(e.message); }
     },
+    'admin-copy-phone': function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      copy(Core.util.formatPhone(a.phone) || a.phone, a.name + '님 연락처를 복사했어요');
+    },
+    'admin-selected-copy': function () {
+      var list = selectedList();
+      if (!list.length) { toast('확정된 신청자가 없어요'); return; }
+      copy(contactsText(list), '확정자 ' + list.length + '명 연락처를 복사했어요');
+    },
+    'admin-message': function (el) { openMessage(el.getAttribute('data-id'), ''); },
+    'admin-message-one': function (el) {
+      var a = appOf(el.getAttribute('data-id'));
+      if (!a) return;
+      openMessage(view.adminRoundId, a.name);
+    },
+    'admin-message-copy': function (el) {
+      var r = adminRoundOf(el.getAttribute('data-id') || view.adminRoundId);
+      if (!r) return;
+      copy(Core.selectMessage(r, el.getAttribute('data-name') || '', r.fee), '확정 문자 문안을 복사했어요');
+    },
+    'msg-close': function () { view.msg = null; render(); },
     'admin-auto': async function (el) {
       var roundId = el.getAttribute('data-id');
       var count = 0;
@@ -2199,6 +2463,43 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       try {
         await API.deleteApplication(a.id);
         toast('삭제했어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+
+    /* ----- 운영자: 대기자 ----- */
+    'admin-wait-promote': async function (el) {
+      var w = waitOf(el.getAttribute('data-id'));
+      if (!w) return;
+      if (!confirmOk(w.name + '님을 확정으로 올릴까요?\n대기 명단에서 「확정 안내 대상」으로 옮겨집니다. 자동 문자 발송은 하지 않습니다.')) return;
+      try {
+        await API.updateWaitEntry(w.id, { status: 'promoted', promoted_at: new Date().toISOString() });
+        toast(w.name + '님을 확정으로 올렸어요 · 본 신청 링크를 보내 주세요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-wait-restore': async function (el) {
+      var w = waitOf(el.getAttribute('data-id'));
+      if (!w) return;
+      try {
+        await API.updateWaitEntry(w.id, { status: 'waiting', promoted_at: null });
+        toast(w.name + '님을 대기로 되돌렸어요');
+        await loadAdmin();
+      } catch (e) { toast(e.message); }
+    },
+    'admin-wait-copy': function (el) {
+      var w = waitOf(el.getAttribute('data-id'));
+      var r = adminRoundOf(view.adminRoundId);
+      if (!w || !r) return;
+      copy(Core.waitInviteText(r, w, applyLink()), '확정 안내 문구를 복사했어요 — 문자로 보내 주세요');
+    },
+    'admin-wait-del': async function (el) {
+      var w = waitOf(el.getAttribute('data-id'));
+      if (!w) return;
+      if (!confirmOk(w.name + '님을 대기 명단에서 삭제할까요?')) return;
+      try {
+        await API.deleteWaitEntry(w.id);
+        toast('대기 명단에서 삭제했어요');
         await loadAdmin();
       } catch (e) { toast(e.message); }
     },
@@ -2396,18 +2697,26 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     scrollTop();
   }
 
-  /* ---------- 번호 배정 ---------- */
+  /* ---------- 번호 배정 ----------
+     select 클릭 소음(click 시점에는 아직 이전 값)과 중복 호출을 막는다. */
+  var assignBusy = {};
   async function assignSlot(app, number) {
     if (number != null) {
       if (!(number >= 1 && number <= 4)) { toast('번호는 1~4만 가능합니다'); return; }
       var taken = Core.slotApp(view.adminApps, app.roundId, app.gender, number);
       if (taken && taken.id !== app.id) { toast('이미 ' + Core.util.numLabel(app.gender, number) + ' 자리에 ' + taken.name + '님이 있어요'); return; }
+      if (Number(app.number) === Number(number) && app.confirmed) return;   /* 이미 그 자리 */
+    } else if (app.number == null) {
+      return;   /* 이미 미배정 — 아무것도 보내지 않는다 */
     }
+    var key = String(app.id) + '|' + (number == null ? '' : number);
+    if (assignBusy[key]) return;
+    assignBusy[key] = true;
     try {
       await API.updateApplication(app.id, number == null ? { number: null } : { number: number, confirmed: true });
       toast(number == null ? '배정을 해제했어요' : '번호를 배정했어요');
       await loadAdmin();
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(e.message); } finally { assignBusy[key] = false; }
   }
 
   /* ---------- 메모 저장(디바운스) ---------- */
@@ -2444,6 +2753,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var isCheck = el.type === 'checkbox';
     var val = isCheck ? !!el.checked : el.value;
     if (key === 'entryRoundId') { view.entryRoundId = val; return true; }
+    if (key === 'waitName') { if (view.wait) { view.wait.name = val; view.wait.error = ''; } return true; }
+    if (key === 'waitPhone') {
+      if (view.wait) { view.wait.phone = String(val || '').replace(/[^0-9]/g, ''); view.wait.error = ''; }
+      return true;
+    }
     if (key === 'entryName') { view.entryName = val; return true; }
     if (key === 'entryPhone') { view.entryPhone = val; view.entryError = ''; return true; }
     if (key === 'adminEmail') { view.adminEmail = val; return true; }
@@ -2487,42 +2801,53 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
   }
 
+  /* 입력 이벤트는 하나씩 나눠 둔다 — 테스트에서 직접 부를 수 있게 UI._internal 로도 내보낸다. */
+  function isSelectEl(el) {
+    return String((el && (el.tagName || el.nodeName)) || '').toUpperCase() === 'SELECT';
+  }
+  /* click 위임: select 는 click 시점에 값이 아직 이전 값이라 반드시 change 로만 처리한다
+     (그러지 않으면 '번호' 셀렉트를 여는 순간 미배정(null) 패치가 나간다) */
+  function onClick(e) {
+    var el = e && e.target;
+    while (el && el.getAttribute) {
+      if (el.getAttribute('data-stop')) return;   /* 모달 안쪽 클릭은 배경까지 올라가지 않는다 */
+      if (isSelectEl(el)) return;
+      var act = el.getAttribute('data-act');
+      if (act) { run(act, el, e); return; }
+      el = el.parentNode;
+    }
+  }
+  function onChange(e) {
+    var el = e && e.target;
+    while (el && el.getAttribute) {
+      var act = el.getAttribute('data-act');
+      if (act) { run(act, el, e); return; }
+      if (el.getAttribute('data-field')) { syncField(el); return; }
+      el = el.parentNode;
+    }
+  }
+  function onInput(e) {
+    var el = e && e.target;
+    if (!el || !el.getAttribute) return;
+    if (el.getAttribute('data-act') === 'entry-memo') { run('entry-memo', el, e); return; }
+    if (el.getAttribute('data-field')) syncField(el);
+  }
+  function onKeydown(e) {
+    if (e && e.key === 'Enter') {
+      var el = e.target;
+      if (el && el.getAttribute && el.getAttribute('data-enter')) {
+        var act = el.getAttribute('data-enter');
+        if (e.preventDefault) e.preventDefault();
+        run(act, el, e);
+      }
+    }
+  }
+
   function bind() {
-    document.addEventListener('click', function (e) {
-      var el = e.target;
-      while (el && el.getAttribute) {
-        if (el.getAttribute('data-stop')) return;   /* 모달 안쪽 클릭은 배경까지 올라가지 않는다 */
-        var act = el.getAttribute('data-act');
-        if (act) { run(act, el, e); return; }
-        el = el.parentNode;
-      }
-    });
-    var onValue = function (e) {
-      var el = e.target;
-      while (el && el.getAttribute) {
-        var act = el.getAttribute('data-act');
-        if (act) { run(act, el, e); return; }
-        if (el.getAttribute('data-field')) { syncField(el); return; }
-        el = el.parentNode;
-      }
-    };
-    document.addEventListener('change', onValue);
-    document.addEventListener('input', function (e) {
-      var el = e.target;
-      if (!el || !el.getAttribute) return;
-      if (el.getAttribute('data-act') === 'entry-memo') { run('entry-memo', el, e); return; }
-      if (el.getAttribute('data-field')) syncField(el);
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e && e.key === 'Enter') {
-        var el = e.target;
-        if (el && el.getAttribute && el.getAttribute('data-enter')) {
-          var act = el.getAttribute('data-enter');
-          if (e.preventDefault) e.preventDefault();
-          run(act, el, e);
-        }
-      }
-    });
+    document.addEventListener('click', onClick);
+    document.addEventListener('change', onChange);
+    document.addEventListener('input', onInput);
+    document.addEventListener('keydown', onKeydown);
     if (typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('hashchange', function () { parseRoute(); render(); });
     }
@@ -2553,7 +2878,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       adminView: adminView, participantView: participantView, resultModel: resultModel,
       timelineHtml: timelineHtml, printSheetHtml: printSheetHtml, seatsFor: seatsFor, loadPublic: loadPublic,
       loadAdmin: loadAdmin, doLookup: doLookup, syncField: syncField, stepBody: stepBody,
-      applyData: applyData, submitApply: submitApply
+      applyData: applyData, submitApply: submitApply,
+      onClick: onClick, onChange: onChange, onInput: onInput, waitModal: waitModal,
+      adminSelected: adminSelected, selectedList: selectedList, contactsText: contactsText,
     }
   };
 })();

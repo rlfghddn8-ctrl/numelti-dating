@@ -222,6 +222,13 @@ var API = (function () {
   function mapVote(v) {
     return { roundId: v.round_id, voterId: v.voter_id, targetNumber: Number(v.target_number) };
   }
+  function mapWait(w) {
+    return {
+      id: w.id, roundId: w.round_id, name: w.name, phone: w.phone,
+      status: w.status || 'waiting', note: w.note || '',
+      createdAt: w.created_at, promotedAt: w.promoted_at || null
+    };
+  }
   function mapInterest(i) {
     return {
       id: i.id, roundId: i.round_id, fromId: i.from_id, toId: i.to_id,
@@ -304,6 +311,57 @@ var API = (function () {
       method: 'POST', body: { p_round_id: roundId, p_phone: phone }
     });
     return v === true;
+  }
+
+  /* ---------- 대기 명단 (회차 정원 마감) ----------
+     공개(참가자) 쪽은 '대기 몇 명'이라는 집계 숫자만 받는다.
+     이름·연락처 같은 개별 대기자 정보는 운영자(로그인)만 조회한다. */
+  async function waitlistCounts() {
+    var rows = await request('/rest/v1/rpc/get_round_waitlist_counts', { method: 'POST', body: {} });
+    var out = {};
+    (rows || []).forEach(function (r) { out[r.round_id] = Number(r.waiting_count || 0); });
+    return out;
+  }
+  async function isWaitlistDuplicate(roundId, phone) {
+    var v = await request('/rest/v1/rpc/check_waitlist_duplicate', {
+      method: 'POST', body: { p_round_id: roundId, p_phone: phone }
+    });
+    return v === true;
+  }
+  /* 대기 신청은 이름 · 연락처 · 회차만 저장한다 (결제 없음) */
+  async function createWaitEntry(entry) {
+    var row = {
+      id: entry.id, round_id: entry.roundId,
+      name: String(entry.name || '').trim(), phone: String(entry.phone || '').trim(),
+      status: 'waiting'
+    };
+    try {
+      await request('/rest/v1/waitlist', { method: 'POST', body: row, prefer: 'return=minimal' });
+    } catch (e) {
+      var code = String((e.data && e.data.code) || '');
+      var text = String((e.data && e.data.message) || e.message || '');
+      if (code === '23505' || /duplicate key/i.test(text)) {
+        throw apiError('이미 이 회차에 대기 신청된 번호예요.', e.status, e.data);
+      }
+      if (code === 'PGRST205' || code === '42P01' || code === 'PGRST202') {
+        throw apiError('대기 명단 표가 아직 준비되지 않았어요. 운영자에게 문의해 주세요.', e.status, e.data);
+      }
+      throw e;
+    }
+    return entry;
+  }
+  async function adminWaitlist(roundId) {
+    var rows = await request('/rest/v1/waitlist?select=*&round_id=eq.' + enc(roundId) + '&order=created_at.asc', { auth: 'admin' });
+    return (rows || []).map(mapWait);
+  }
+  async function updateWaitEntry(id, patch) {
+    var rows = await request('/rest/v1/waitlist?id=eq.' + enc(id), {
+      method: 'PATCH', body: patch, prefer: 'return=representation', auth: 'admin'
+    });
+    return rows && rows[0] ? mapWait(rows[0]) : null;
+  }
+  async function deleteWaitEntry(id) {
+    return await request('/rest/v1/waitlist?id=eq.' + enc(id), { method: 'DELETE', prefer: 'return=minimal', auth: 'admin' });
   }
   async function createApplication(app) {
     /* anon 은 applications SELECT 권한이 없으므로 return=representation 을 쓰지 않는다
@@ -467,12 +525,15 @@ var API = (function () {
     isSignedIn: isSignedIn, adminEmail: adminEmail, currentSession: currentSession,
     signIn: signIn, signOut: signOut, sendRecovery: sendRecovery,
     listRounds: listRounds, seatCounts: seatCounts, ageStats: ageStats, isDuplicate: isDuplicate,
+    waitlistCounts: waitlistCounts, isWaitlistDuplicate: isWaitlistDuplicate,
+    createWaitEntry: createWaitEntry, adminWaitlist: adminWaitlist,
+    updateWaitEntry: updateWaitEntry, deleteWaitEntry: deleteWaitEntry,
     createApplication: createApplication, lookup: lookup,
     castVote: castVote, saveMemo: saveMemo, sendInterest: sendInterest, respondInterest: respondInterest,
     adminRounds: adminRounds, adminApplications: adminApplications, adminVotes: adminVotes,
     adminInterests: adminInterests, createRound: createRound, updateRound: updateRound,
     deleteRound: deleteRound, updateApplication: updateApplication, deleteApplication: deleteApplication,
     uploadPhoto: uploadPhoto,
-    _map: { round: mapRound, app: mapApp, roundToRow: roundToRow, appToRow: appToRow }
+    _map: { round: mapRound, app: mapApp, wait: mapWait, roundToRow: roundToRow, appToRow: appToRow }
   };
 })();

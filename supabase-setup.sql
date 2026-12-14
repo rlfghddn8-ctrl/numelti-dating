@@ -380,6 +380,59 @@ create policy "applicant_photos_admin_delete" on storage.objects
   for delete to authenticated
   using (bucket_id = 'applicant-photos');
 
+-- 10-2. 대기 신청(정원 마감 회차) — waitlist-upgrade.sql 과 같은 내용
+--   이름·연락처·희망 회차만 저장하고, 개별 정보는 운영자만 읽는다.
+--   참가자에게는 '회차별 대기 몇 명' 집계 숫자만 공개한다.
+create table if not exists public.waitlist (
+  id text primary key,
+  round_id text not null references public.rounds(id) on delete cascade,
+  name text not null,
+  phone text not null,
+  status text not null default 'waiting', -- waiting | promoted | canceled
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  promoted_at timestamptz
+);
+alter table public.waitlist add column if not exists note text not null default '';
+alter table public.waitlist add column if not exists promoted_at timestamptz;
+create index if not exists waitlist_round_idx on public.waitlist (round_id, status, created_at);
+create unique index if not exists waitlist_round_phone_uidx
+  on public.waitlist (round_id, phone) where status <> 'canceled';
+
+alter table public.waitlist enable row level security;
+drop policy if exists "waitlist_public_insert" on public.waitlist;
+create policy "waitlist_public_insert" on public.waitlist for insert with check (true);
+drop policy if exists "waitlist_admin_all" on public.waitlist;
+create policy "waitlist_admin_all" on public.waitlist for all to authenticated using (true) with check (true);
+
+grant insert on public.waitlist to anon;
+grant select, insert, update, delete on public.waitlist to authenticated;
+
+create or replace function public.get_round_waitlist_counts()
+returns table(round_id text, waiting_count bigint)
+language sql security definer set search_path = public as $$
+  select w.round_id, count(*)::bigint as waiting_count
+  from public.waitlist w
+  where w.status = 'waiting'
+  group by w.round_id;
+$$;
+
+create or replace function public.check_waitlist_duplicate(
+  p_round_id text, p_phone text
+) returns boolean
+language sql security definer set search_path = public as $$
+  select exists (
+    select 1 from public.waitlist w
+    where w.round_id = p_round_id
+      and w.status <> 'canceled'
+      and right(regexp_replace(w.phone, '\D', '', 'g'), 8)
+        = right(regexp_replace(coalesce(p_phone, ''), '\D', '', 'g'), 8)
+  );
+$$;
+
+grant execute on function public.get_round_waitlist_counts() to anon, authenticated;
+grant execute on function public.check_waitlist_duplicate(text, text) to anon, authenticated;
+
 -- 11. 샘플 회차가 필요하면 아래 주석을 풀고 실행하세요. 운영자 화면에서 직접 만들어도 됩니다.
 -- insert into public.rounds (id, type, title, date, time, end_time, place, note, fee, status, entry_lock, strict_roster, join_code)
 -- values
