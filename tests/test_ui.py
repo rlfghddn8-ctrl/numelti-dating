@@ -394,6 +394,8 @@ def main():
     run(c, "apply-next")
     check("범위 밖 출생연도 막힘", "1986~2007년생만 신청할 수 있어요" in html_of(c), html_of(c)[:300])
     field(c, "birthYear", "1999")
+    check("한 글자씩 입력해도 값이 유지됨", js(c, "UI.view.apply.birthYear") == "1999", js(c, "UI.view.apply.birthYear"))
+    c.eval("UI.render()")
     h = html_of(c)
     check("출생연도 → 나이 힌트", "한국 나이 28살로 접수돼요" in h, h[:400])
     check("힌트에 범위 안내", "1986~2007년생만" not in h.split("한국 나이")[1][:40], h[:600])

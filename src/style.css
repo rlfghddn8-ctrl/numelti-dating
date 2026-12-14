@@ -690,6 +690,7 @@ table.tbl td:has(.pay-check) { width: 46px; }
   border: 1px solid var(--line); border-radius: var(--r-sm); padding: 13px 10px; outline: none;
 }
 .code-field input:focus { border-color: var(--caramel); box-shadow: 0 0 0 3px #F4E9DE; }
+.code-field input::placeholder { letter-spacing: normal; font-size: 14px; font-weight: 700; }
 .warn-box {
   background: var(--warn-soft); color: #7A5316; border-radius: var(--r-sm);
   padding: 13px 14px; font-size: 12.5px; line-height: 1.75; text-align: left;

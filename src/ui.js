@@ -597,7 +597,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div></div>' +
       '<div class="form-grid mt16">' +
       field('출생연도', '<input type="text" data-field="birthYear" value="' + esc(a.birthYear || '') + '" inputmode="numeric" maxlength="4" placeholder="1999">' +
-        '<span class="hint' + (out ? ' bad' : '') + '">' + esc(hint) + '</span>', true, true) +
+        '<span class="hint' + (out ? ' bad' : '') + '" data-birth-hint>' + esc(hint) + '</span>', true, true) +
       '</div>' +
       instaCard(a);
   }
@@ -2307,6 +2307,17 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     el.disabled = left > 0;
     el.setAttribute('data-sms-left', String(left));
   }
+  function updateBirthHint() {
+    var el = document.querySelector('[data-birth-hint]');
+    if (!el) return;
+    var range = Core.util.birthYearRange();
+    var by = Number(view.apply.birthYear);
+    var out = by && (by < range.min || by > range.max);
+    el.textContent = (!by || out)
+      ? range.min + '~' + range.max + '년생만 신청할 수 있어요'
+      : '한국 나이 ' + Core.util.ageFromBirthYear(by) + '살로 접수돼요';
+    el.className = 'hint' + (out ? ' bad' : '');
+  }
   function updateIdealCount() {
     var el = document.querySelector('[data-ideal-count]');
     if (!el) return;
@@ -2440,8 +2451,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (APPLY_TEXT_FIELDS.indexOf(key) >= 0) {
       view.apply[key] = key === 'phone' ? String(val || '').replace(/[^0-9]/g, '') : val;
       if (key === 'ideal') updateIdealCount();
-      /* 출생연도는 입력하는 즉시 '한국 나이 ○살' 힌트를 다시 그린다 */
-      if (key === 'birthYear') render();
+      /* 출생연도는 입력하는 즉시 '한국 나이 ○살' 힌트만 갱신한다
+         (전체 render() 를 하면 입력 중인 칸이 사라져 한 글자만 들어간다) */
+      if (key === 'birthYear') updateBirthHint();
       return true;
     }
     return false;
