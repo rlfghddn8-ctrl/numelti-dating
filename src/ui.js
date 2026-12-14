@@ -1651,15 +1651,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function resultCard(e) {
     var app = e.app, round = e.round;
     if (app.number == null) return '';
-    var revealed = round.status === 'revealed';
+    var revealed = round.status === 'revealed' || round.status === 'closed';
+    if (!revealed) return '';
     var r = resultModel(e);
-    if (!revealed && r.kind === 'novote') return '';
-    if (!revealed && !view.resultOpen) {
-      return '<div class="card mt16 center"><div class="card-title" style="justify-content:center">결과 확인</div>' +
-        '<p class="muted small mt8">선택을 제출했어요. 결과를 미리 확인해 볼까요?</p>' +
-        '<button class="btn primary mt16" data-act="entry-result">결과 확인</button>' +
-        '<p class="tiny muted mt8">※ 결과 공개 전 미리보기예요.</p></div>';
-    }
     return resultHtml(e, r);
   }
 

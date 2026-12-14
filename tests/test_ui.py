@@ -663,7 +663,8 @@ def main():
     check("제출 안내 토스트", "여자 1번으로 제출했어요" in html_of(c), html_of(c)[-200:])
 
     print("\n[결과 — 한쪽만 선택]")
-    run(c, "entry-result")
+    c.eval("__mock.db.rounds[0].status='revealed';")
+    run(c, "entry-check")
     h = html_of(c)
     check("매칭 실패 문구", "아쉽게도 매칭에 실패했습니다" in h, h[:300])
     check("선택해 준 상대 표시", "여자 3번" in h and "당신을 선택했습니다" in h)
@@ -691,7 +692,6 @@ def main():
     run(c, "entry-logout")
     c.eval("UI.view.entryRoundId='r-1'; UI.view.entryName='이준호'; UI.view.entryPhone='0002';")
     run(c, "entry-common")
-    run(c, "entry-result")
     h = html_of(c)
     check("요청자 화면에도 번호 공개", "010-1000-0013" in h, h[:400])
     check("수락 확인 문구", "수락이 확인돼 서로 연락처가 열렸어요" in h)
