@@ -580,8 +580,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var verified = !!a.phoneVerified;
     return stepHead(1, '이름과 전화번호를 알려주세요', '본인 확인을 위해 문자 인증을 한 번 진행해요.') +
       '<div class="form-grid mt16">' +
-      field('이름', '<input type="text" data-field="name" value="' + esc(a.name || '') + '" placeholder="홍길동" autocomplete="name">', true, true) +
-      field('전화번호', '<input type="tel" data-field="phone" value="' + esc(a.phone || '') + '" placeholder="01012345678" inputmode="numeric" maxlength="13" autocomplete="tel"' + (verified ? ' readonly' : '') + '>' +
+      field('이름', '<input type="text" data-field="name" value="' + esc(a.name || '') + '" autocomplete="name">', true, true) +
+      field('전화번호', '<input type="tel" data-field="phone" value="' + esc(a.phone || '') + '" inputmode="numeric" maxlength="13" autocomplete="tel"' + (verified ? ' readonly' : '') + '>' +
         '<span class="hint">' + (verified ? '인증된 번호예요' : '하이픈 없이 숫자만 입력해 주세요') + '</span>', true, true) +
       '</div>' +
       (verified
@@ -606,7 +606,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<button type="button" class="' + (a.gender === 'M' ? 'on' : '') + '" data-act="gender" data-val="M">남자</button>' +
       '</div></div>' +
       '<div class="form-grid mt16">' +
-      field('출생연도', '<input type="text" data-field="birthYear" value="' + esc(a.birthYear || '') + '" inputmode="numeric" maxlength="4" placeholder="1999">' +
+      field('출생연도', '<input type="text" data-field="birthYear" value="' + esc(a.birthYear || '') + '" inputmode="numeric" maxlength="4">' +
         '<span class="hint' + (out ? ' bad' : '') + '" data-birth-hint>' + esc(hint) + '</span>', true, true) +
       '</div>' +
       instaCard(a);
@@ -675,18 +675,18 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var a = view.apply;
     return stepHead(4, '프로필을 알려주세요', '매칭과 대화 소재로만 사용돼요.') +
       '<div class="form-grid mt16">' +
-      field('키 (cm)', '<input type="number" data-field="height" value="' + esc(a.height || '') + '" placeholder="165" min="' + Core.HEIGHT_MIN + '" max="' + Core.HEIGHT_MAX + '" inputmode="numeric">' +
+      field('키 (cm)', '<input type="number" data-field="height" value="' + esc(a.height || '') + '" min="' + Core.HEIGHT_MIN + '" max="' + Core.HEIGHT_MAX + '" inputmode="numeric">' +
         '<span class="hint">' + Core.HEIGHT_MIN + ' ~ ' + Core.HEIGHT_MAX + 'cm 사이로 입력해 주세요</span>', true) +
-      field('거주 지역', '<input type="text" data-field="region" value="' + esc(a.region || '') + '" placeholder="관악구 봉천동">') +
+      field('거주 지역', '<input type="text" data-field="region" value="' + esc(a.region || '') + '">') +
       '</div>' +
       '<div class="field mt16"><span class="lbl">MBTI <b>*</b></span><div class="mbti-grid">' +
       Core.MBTI_TYPES.map(function (t) {
         return '<button type="button" class="mbti-opt' + (a.mbti === t ? ' on' : '') + '" data-act="mbti" data-val="' + t + '">' + t + '</button>';
       }).join('') + '</div></div>' +
       '<div class="form-grid mt16">' +
-      field('직업 / 하는 일', '<input type="text" data-field="job" value="' + esc(a.job || '') + '" placeholder="회사원">') +
-      field('못 먹는 음식 · 알레르기', '<input type="text" data-field="allergies" value="' + esc(a.allergies || '') + '" placeholder="없음">') +
-      field('피하고 싶은 지인 · 회사 · 학교 (선택)', '<input type="text" data-field="avoidNote" value="' + esc(a.avoidNote || '') + '" placeholder="같은 일정이 되면 안 되는 사람">', false, true) +
+      field('직업 / 하는 일', '<input type="text" data-field="job" value="' + esc(a.job || '') + '">') +
+      field('못 먹는 음식 · 알레르기', '<input type="text" data-field="allergies" value="' + esc(a.allergies || '') + '">') +
+      field('피하고 싶은 지인 · 회사 · 학교 (선택)', '<input type="text" data-field="avoidNote" value="' + esc(a.avoidNote || '') + '">', false, true) +
       '<label class="field"><span class="lbl">어디서 보고 신청했어요?</span><select data-field="channel">' +
       ['인스타', '스레드', '지인 추천', '유튜브', '기타'].map(function (c) {
         return '<option' + (a.channel === c ? ' selected' : '') + '>' + c + '</option>';
@@ -708,10 +708,10 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       photoNote(photos) +
       '<div class="divider"></div>' +
       '<div class="field"><span class="lbl">한 줄 이상형 <b>*</b> <span class="tiny muted" style="font-weight:600">5자 이상 25자 이하</span></span>' +
-      '<input type="text" data-field="ideal" value="' + esc(a.ideal || '') + '" maxlength="25" placeholder="대화가 잘 통하는 다정한 사람">' +
+      '<input type="text" data-field="ideal" value="' + esc(a.ideal || '') + '" maxlength="25">' +
       '<span class="hint"><span data-ideal-count>' + idealLen + '</span>/' + Core.IDEAL_MAX + '</span></div>' +
       '<div class="field mt16"><span class="lbl">누멜티 소개팅을 선택한 이유</span>' +
-      '<textarea data-field="whyApply" placeholder="어떤 점이 좋아서 신청했는지 적어주세요.">' + esc(a.whyApply || '') + '</textarea></div>' +
+      '<textarea data-field="whyApply">' + esc(a.whyApply || '') + '</textarea></div>' +
       '<div class="divider"></div>' +
       '<div style="display:grid;gap:11px">' +
       (is11 ? '<label class="check"><input type="checkbox" data-field="media" ' + (a.media ? 'checked' : '') + '>' +
