@@ -1,0 +1,44 @@
+{
+  "size": 1200,
+  "base": {
+    "file": "gelato-base.webp",
+    "x": 0,
+    "y": 0,
+    "w": 1200,
+    "h": 1200,
+    "kb": 31.6
+  },
+  "lever": {
+    "file": "gelato-lever.webp",
+    "x": 550,
+    "y": 113,
+    "w": 108,
+    "h": 277,
+    "kb": 5.2
+  },
+  "cone": {
+    "file": "gelato-cone.webp",
+    "x": 461,
+    "y": 754,
+    "w": 278,
+    "h": 376,
+    "kb": 14.3
+  },
+  "cream": {
+    "file": "gelato-cream.webp",
+    "x": 457,
+    "y": 517,
+    "w": 284,
+    "h": 315,
+    "kb": 12.0
+  },
+  "leverPivot": {
+    "x": 603,
+    "y": 347
+  },
+  "conePivot": {
+    "x": 600,
+    "y": 986
+  },
+  "creamTop": 517
+}

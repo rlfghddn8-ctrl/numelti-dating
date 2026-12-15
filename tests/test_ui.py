@@ -262,12 +262,12 @@ def main():
           "운영자 로그인" not in h and "운영자 모드" not in h and "ADMIN" not in head_of(c),
           head_of(c)[:200])
 
-    print("\n[젤라또 머신 — 본문에는 기계만, 일정은 시트에만]")
+    print("\n[소프트아이스크림 머신 — 본문에는 기계만, 일정은 시트에만]")
     h = html_of(c)
     btn_i = h.find("유튜브 촬영 1:1 소개팅 무료 신청하기")
     gel_i = h.find('data-gelato="1"')
     how_i = h.find("이렇게 진행돼요")
-    check("본문에 젤라또 머신", btn_i > 0 and gel_i > 0, (btn_i, gel_i))
+    check("본문에 소프트아이스크림 머신", btn_i > 0 and gel_i > 0, (btn_i, gel_i))
     check("머신은 1:1 버튼 아래 · 진행 안내 위", btn_i < gel_i < how_i, (btn_i, gel_i, how_i))
     check("본문에 일정 목록 섹션이 없다", "다가오는 일정" not in h and 'class="sec-title">현재 일정' not in h)
     check("시트는 기본으로 닫힘", "sheet-back" in h and "sheet-back is-open" not in h,
@@ -276,10 +276,13 @@ def main():
     check("시트 제목 '현재 일정'", 'id="schedule-title">현재 일정' in h)
     check("우측 상단 X 닫기 버튼", 'class="sheet-x" data-act="schedule-close"' in h, h[-900:])
     check("시트 안에 회차 카드", 'data-act="round-open" data-id="r-1"' in h)
-    check("밀기 안내 문구", "오른쪽으로 밀어서" in h and "현재 일정</b> 보기" in h)
+    check("레버 안내 문구", "레버를 아래로 당기면" in h and "현재 일정</b> 보기" in h)
     check("시트 하단 지금 신청 버튼", 'data-act="schedule-apply"' in h and "지금 누멜티 신청하기" in h)
+    check("소프트아이스크림 레이어", all(k in h for k in
+          ('gm-base', 'gm-cone', 'gm-cream', 'gm-lever')), h[h.find("gm-scene"):][:200])
+    check("레버 잡는 자리", 'gm-lever-hit' in h)
 
-    print("\n[젤라또 머신 — 오른쪽으로 밀어야 돌아간다]")
+    print("\n[소프트아이스크림 머신 — 레버를 아래로 당겨야 아이스크림이 나온다]")
 
     def swipe(dx, dy=0):
         """포인터 제스처 한 번 (누름 → 이동 → 뗌)"""
@@ -290,17 +293,17 @@ def main():
                % (100 + dx, 100 + dy, 100 + dx, 100 + dy))
         drain(c)
 
-    swipe(12)
-    check("짧게 밀면 안 돌아감", js(c, "UI.view.gelatoSpinning") is False)
+    swipe(0, 12)
+    check("짧게 당기면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
     check("아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
-    swipe(6, 60)
-    check("세로로 끌면 스크롤에 양보", js(c, "UI.view.gelatoSpinning") is False, js(c, "UI.view.gelatoTurned"))
+    swipe(60, 6)
+    check("가로로 끌면 양보", js(c, "UI.view.gelatoSpinning") is False, js(c, "UI.view.gelatoTurned"))
     c.eval("globalThis.__timers = []; setTimeout = function(fn, ms){ __timers.push({ ms: ms, fn: fn }); return 1; };")
-    swipe(40)
+    swipe(0, 40)
     h = html_of(c)
-    check("오른쪽으로 24px 넘게 밀면 회전 시작", js(c, "UI.view.gelatoSpinning") is True)
-    check("회전 클래스", "gelato-mach spinning" in h, h[h.find("gelato-mach"):][:80])
-    check("도는 동안 안내 문구 교체", "기계를 돌리는 중" in h)
+    check("아래로 24px 넘게 당기면 시작", js(c, "UI.view.gelatoSpinning") is True)
+    check("뽑는 중 클래스", "gelato-mach spinning" in h, h[h.find("gelato-mach"):][:80])
+    check("뽑는 동안 안내 문구 교체", "아이스크림이 나오는 중" in h)
     check("1초(1000ms) 뒤에 열리도록 예약", js(c, "__timers.map(function(t){ return t.ms; })") == [1000],
           js(c, "__timers.map(function(t){ return t.ms; })"))
     check("1초 전에는 시트가 닫혀 있다", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in h)
@@ -310,7 +313,7 @@ def main():
     check("1초 뒤 '현재 일정' 시트가 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h)
     check("여는 애니메이션은 한 번만", "is-opening" in h)
     check("열린 시트에 일정 카드", "1월 10일 서울대입구 4:4" in h and 'data-act="round-open" data-id="r-1"' in h)
-    check("기계는 돌린 상태로 남는다", js(c, "UI.view.gelatoTurned") is True and "gelato-mach turned" in h,
+    check("기계는 아이스크림이 나온 상태로 남는다", js(c, "UI.view.gelatoTurned") is True and "gelato-mach turned" in h,
           h[h.find("gelato-mach"):][:80])
     c.eval("setTimeout = function(fn){ return 0; };")
 
@@ -321,7 +324,7 @@ def main():
     check("본문은 그대로, 안내만 '다시 보기'", "현재 일정</b> 다시 보기" in h, h[h.find("gelato-hint"):][:120])
     click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
     h = html_of(c)
-    check("돌린 기계는 1초 기다리지 않고 바로 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h
+    check("한 번 뽑은 기계는 1초 기다리지 않고 바로 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h
           and js(c, "UI.view.gelatoSpinning") is False)
     click(c, "DIV", **{"data-act": "schedule-close", "data-schedule-back": "1"})
     check("배경 클릭으로 닫힘", js(c, "UI.view.gelatoOpen") is False)

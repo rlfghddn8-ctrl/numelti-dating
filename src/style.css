@@ -190,46 +190,109 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
 }
 .rc-btn:hover { background: var(--brown-deep); }
 
-/* ---------- 젤라또 머신 → '현재 일정' 시트 ---------- */
+/* ---------- 소프트아이스크림 머신 → '현재 일정' 시트 ----------
+   승인된 클레이 3D 이미지 두 장(빈 콘 / 아이스크림)을 레이어로 쪼개
+   레버 · 콘 · 크림을 따로 움직인다. 좌표는 1200x1200 원본 기준 %. */
 .gelato-sec { margin-top: 30px; }
 .gelato-card {
-  background: linear-gradient(180deg, #FBF6EF 0%, #F5EBDD 100%);
+  background: linear-gradient(180deg, #FDF8F1 0%, #F6EDE0 100%);
   border: 1px solid var(--line); border-radius: var(--r-lg);
-  padding: 20px 14px 16px; text-align: center; box-shadow: var(--shadow);
+  padding: 18px 14px 14px; text-align: center; box-shadow: var(--shadow);
 }
 .gelato-kicker { font-size: 12px; font-weight: 800; color: var(--caramel); letter-spacing: .04em; }
 .gelato-mach {
-  display: block; width: 100%; max-width: 344px; margin: 4px auto 0; padding: 0;
+  position: relative; display: block; width: 100%; max-width: 344px; margin: 2px auto 0; padding: 0;
   border: 0; background: transparent; touch-action: pan-y;
   -webkit-user-select: none; user-select: none; cursor: grab;
-  transition: transform .18s ease;
+  -webkit-tap-highlight-color: transparent;
 }
 .gelato-mach:active { cursor: grabbing; }
-.gelato-mach:focus-visible { outline: 3px solid #E7CDB2; outline-offset: 6px; border-radius: 999px; }
-.gelato-mach .gm-svg { display: block; width: 100%; height: auto; }
-/* 통 안의 젤라또는 늘 천천히 시계방향으로 섞이고(.gm-idle),
-   손을 대면 그 위에 1초짜리 빠른 회전(.gm-boost)이 겹쳐 돌아간다. */
-.gelato-mach .gm-idle, .gelato-mach .gm-boost { transform-origin: 0 0; }
-.gelato-mach .gm-idle { animation: gmIdle 14s linear infinite; }
-.gelato-mach.spinning .gm-boost { animation: gmBoost 1s cubic-bezier(.38, 0, .32, 1) both; }
-.gelato-mach.spinning .gm-svg { filter: drop-shadow(0 3px 10px rgba(169, 118, 76, .16)); }
-.gelato-mach.turned .gm-svg { filter: drop-shadow(0 2px 7px rgba(169, 118, 76, .13)); }
-@keyframes gmIdle { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-@keyframes gmBoost {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(760deg); }
+.gelato-mach:focus-visible { outline: 3px solid #E7CDB2; outline-offset: 6px; border-radius: 24px; }
+.gm-scene { position: relative; display: block; width: 100%; aspect-ratio: 1 / 1; }
+.gm-scene .gm-layer { position: absolute; display: block; pointer-events: none; }
+/* 바닥 그림자 — 이미지에 그림자가 없어 크림색 배경 위에 타원으로 깔아 준다 */
+.gm-scene::after {
+  content: ""; position: absolute; left: 9%; right: 9%; bottom: 3.5%; height: 8%;
+  border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(150, 104, 60, .22), rgba(150, 104, 60, .09) 58%, rgba(150, 104, 60, 0));
+  z-index: 0;
+}
+.gm-base {
+  left: 0; top: 0; width: 100%; height: 100%; z-index: 1;
+  filter: drop-shadow(0 7px 11px rgba(150, 105, 60, .16));
+}
+.gm-mach-extra { left: 0; top: 0; width: 100%; height: 100%; z-index: 1; }
+/* 콘 + 아이스크림은 한 덩어리로 살짝 돌아간다 (콘 허리 중심이 축) */
+.gm-cone-group { left: 0; top: 0; width: 100%; height: 100%; z-index: 2; transform-origin: 50% 82.2%; }
+.gm-cone { filter: drop-shadow(0 7px 9px rgba(146, 100, 56, .18)); }
+.gm-cream { clip-path: inset(100% 0 0 0); }
+.gm-cream img { filter: drop-shadow(0 3px 4px rgba(150, 108, 62, .14)); }
+/* 노즐에서 콘으로 이어지는 가는 크림 줄기 */
+.gm-stream {
+  left: 48.2%; top: 41.1%; width: 3.6%; height: 25.6%; z-index: 1;
+  border-radius: 999px; opacity: 0; transform-origin: 50% 0; transform: scaleY(0);
+  background: linear-gradient(180deg, #FFFDF8 0%, #FBF5EA 45%, #F0E3CE 100%);
+  box-shadow: inset -2px 0 0 rgba(206, 180, 148, .35), 0 0 6px rgba(255, 253, 246, .8);
+}
+.gm-lever {
+  z-index: 3; transform-origin: 49% 84.5%;
+  filter: drop-shadow(0 3px 4px rgba(171, 96, 55, .22));
+}
+/* 손가락/마우스로 레버를 잡는 자리 — 세로 스크롤 대신 제스처를 받는다 */
+.gm-lever-hit {
+  left: 39%; top: 6%; width: 22%; height: 27%; z-index: 4;
+  pointer-events: auto; touch-action: none; cursor: grab;
+}
+.gelato-mach:active .gm-lever-hit { cursor: grabbing; }
+
+.gelato-mach.spinning .gm-lever { animation: gmLeverPull 1s cubic-bezier(.32, .68, .32, 1) both; }
+.gelato-mach.spinning .gm-cone-group { animation: gmConeTurn 1s cubic-bezier(.34, .12, .38, 1) both; }
+.gelato-mach.spinning .gm-cream { animation: gmCreamFill 1s cubic-bezier(.42, .04, .52, 1) both; }
+.gelato-mach.spinning .gm-stream { animation: gmStream 1s ease-out both; }
+.gelato-mach.turned .gm-cream { clip-path: inset(0 0 0 0); }
+
+/* 레버: 콘솔 중심을 축으로 앞으로 눌린다(짧아지며 살짝 기운다) */
+@keyframes gmLeverPull {
+  0%   { transform: rotate(0deg) scaleY(1); }
+  14%  { transform: rotate(-7deg) scaleY(.8); }
+  58%  { transform: rotate(-7deg) scaleY(.8); }
+  82%  { transform: rotate(-1deg) scaleY(.99); }
+  100% { transform: rotate(0deg) scaleY(1); }
+}
+/* 콘: 채워지는 동안 살짝 돌아갔다 제자리로 (마지막 프레임 = 승인된 모습) */
+@keyframes gmConeTurn {
+  0%   { transform: rotate(0deg) translateX(0); }
+  22%  { transform: rotate(-5.2deg) translateX(-1.1%); }
+  52%  { transform: rotate(3.6deg) translateX(1%); }
+  78%  { transform: rotate(-1.8deg) translateX(-.5%); }
+  100% { transform: rotate(0deg) translateX(0); }
+}
+/* 크림: 콘 위에서부터 차올라 콘 꼭대기(노즐)까지 */
+@keyframes gmCreamFill {
+  0%, 16% { clip-path: inset(100% 0 0 0); }
+  100%    { clip-path: inset(0 0 0 0); }
+}
+@keyframes gmStream {
+  0%   { opacity: 0; transform: scaleY(.04); }
+  10%  { opacity: 1; transform: scaleY(.5); }
+  20%  { opacity: 1; transform: scaleY(1); }
+  72%  { opacity: 1; transform: scaleY(1); }
+  90%  { opacity: 0; transform: scaleY(1); }
+  100% { opacity: 0; transform: scaleY(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gelato-mach .gm-idle { animation: none; }
-  .gelato-mach.spinning .gm-boost { animation-duration: .01s; }
+  .gelato-mach.spinning .gm-lever,
+  .gelato-mach.spinning .gm-cone-group,
+  .gelato-mach.spinning .gm-cream { animation-duration: .01s; }
+  .gelato-mach.spinning .gm-stream { animation-duration: .01s; }
 }
-.gelato-hint { margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.gelato-hint { margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .gelato-hint b { color: var(--brown); }
 .gelato-arrow {
-  display: inline-block; margin-left: 5px; color: var(--caramel);
-  animation: gmArrow 1.7s ease-in-out infinite;
+  display: inline-block; margin-left: 4px; color: var(--caramel);
+  animation: gmArrow 1.6s ease-in-out infinite;
 }
-@keyframes gmArrow { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(7px); } }
+@keyframes gmArrow { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
 
 /* 시트 — 닫힌 체로 DOM 에 있고, 열리면 올라온다 */
 body.sheet-open { overflow: hidden; }
