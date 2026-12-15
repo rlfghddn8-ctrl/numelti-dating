@@ -285,26 +285,69 @@ def main():
     check("노즐에서 콘까지 이어지는 크림 줄기", 'gm-stream-body' in h and 'gm-stream-foot' in h)
     check("레버 잡는 자리", 'gm-lever-hit' in h)
 
-    print("\n[소프트아이스크림 머신 — 레버를 아래로 당겨야 아이스크림이 나온다]")
+    print("\n[소프트아이스크림 머신 — 레버를 일정 거리 이상 당겨야 아이스크림이 나온다]")
+    c.eval("""
+    globalThis.__lever = __stub('lv');
+    globalThis.__gEl = __stub('g');
+    __gEl.setAttribute('data-gelato', '1');
+    __gEl.querySelector = function(){ return __lever; };
+    """)
+    TRIGGER = js(c, "UI._internal.GELATO_DRAG_TRIGGER")
+    check("임계 거리는 44px", TRIGGER == 44, TRIGGER)
 
-    def swipe(dx, dy=0):
-        """포인터 제스처 한 번 (누름 → 이동 → 뗌)"""
-        c.eval("(function(){ var el = __stub('g'); el.setAttribute('data-gelato','1');"
-               " UI._internal.onGelatoDown({ target: el, clientX: 100, clientY: 100, pointerId: 1, button: 0 });"
-               " UI._internal.onGelatoMove({ clientX: %d, clientY: %d, pointerId: 1 });"
-               " UI._internal.onGelatoUp({ clientX: %d, clientY: %d, pointerId: 1 }); })()"
-               % (100 + dx, 100 + dy, 100 + dx, 100 + dy))
+    def gdown():
+        c.eval("UI._internal.onGelatoDown({ target: __gEl, clientX: 100, clientY: 100, pointerId: 1, button: 0 });")
+
+    def gmove(dx=0, dy=0):
+        c.eval("UI._internal.onGelatoMove({ clientX: %d, clientY: %d, pointerId: 1 });" % (100 + dx, 100 + dy))
+
+    def gup(dx=0, dy=0):
+        c.eval("UI._internal.onGelatoUp({ clientX: %d, clientY: %d, pointerId: 1 });" % (100 + dx, 100 + dy))
         drain(c)
+
+    def tap():
+        """톡 누르고 뗌 (이동 없음)"""
+        gdown(); gup()
+
+    def swipe(dx=0, dy=0):
+        """누름 → 이동 → 뗌"""
+        gdown(); gmove(dx, dy); gup(dx, dy)
+
+    def lever_tf():
+        return c.eval("String(__lever.style.transform || '')")
+
+    tap()
+    check("그냥 톡 누르면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
+    check("톡 누르면 아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
+    check("톡 누르면 기계도 그대로", js(c, "UI.view.gelatoTurned") is False)
+    click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
+    check("버튼 클릭(마우스·터치)만으로도 안 나옴", js(c, "UI.view.gelatoSpinning") is False
+          and js(c, "UI.view.gelatoTurned") is False, html_of(c)[:0])
 
     swipe(0, 12)
     check("짧게 당기면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
-    check("아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
+    check("짧게 당긴 뒤 아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
     swipe(60, 6)
     check("가로로 끌면 양보", js(c, "UI.view.gelatoSpinning") is False, js(c, "UI.view.gelatoTurned"))
+
+    gdown(); gmove(0, 28)
+    check("임계 전에는 레버만 따라 내려간다", "scaleY(" in lever_tf() and js(c, "UI.view.gelatoSpinning") is False,
+          lever_tf())
+    gup(0, 28)
+    check("임계 전에 손을 떼면 레버가 원위치", lever_tf() == '', lever_tf())
+    check("임계 전에 손을 떼면 발동 안 함", js(c, "UI.view.gelatoSpinning") is False and js(c, "UI.view.gelatoTurned") is False)
+
     c.eval("globalThis.__timers = []; setTimeout = function(fn, ms){ __timers.push({ ms: ms, fn: fn }); return 1; };")
-    swipe(0, 40)
+    gdown(); gmove(0, TRIGGER - 1)
+    check("임계 직전(%dpx)까지는 아직 안 나옴" % (TRIGGER - 1), js(c, "UI.view.gelatoSpinning") is False)
+    gmove(0, TRIGGER)
+    check("임계 거리(%dpx)에 닿는 즉시 — 손을 떼기 전에 — 발동" % TRIGGER,
+          js(c, "UI.view.gelatoSpinning") is True)
+    gup(0, TRIGGER + 4)
+    check("그대로 뗀 뒤에도 한 번만 뽑힌다", js(c, "UI.view.gelatoSpinning") is True
+          and js(c, "__timers.map(function(t){ return t.ms; })") == [2000],
+          js(c, "__timers.map(function(t){ return t.ms; })"))
     h = html_of(c)
-    check("아래로 24px 넘게 당기면 시작", js(c, "UI.view.gelatoSpinning") is True)
     check("뽑는 중 클래스", "gelato-mach spinning" in h, h[h.find("gelato-mach"):][:80])
     check("뽑는 동안 안내 문구 교체", "아이스크림이 나오는 중" in h)
     check("2초(2000ms) 뒤에 열리도록 예약", js(c, "__timers.map(function(t){ return t.ms; })") == [2000],
@@ -325,6 +368,14 @@ def main():
     h = html_of(c)
     check("X 닫기", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in h)
     check("본문은 그대로, 안내만 '다시 보기'", "현재 일정</b> 다시 보기" in h, h[h.find("gelato-hint"):][:120])
+    tap()
+    check("한 번 뽑은 뒤엔 톡 눌러도 바로 열린다", js(c, "UI.view.gelatoOpen") is True
+          and "sheet-back is-open" in html_of(c))
+    run(c, "schedule-close")
+    swipe(0, 20)
+    check("한 번 뽑은 뒤엔 짧게 당겨도 바로 열린다", js(c, "UI.view.gelatoOpen") is True,
+          js(c, "UI.view.gelatoSpinning"))
+    run(c, "schedule-close")
     click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
     h = html_of(c)
     check("한 번 뽑은 기계는 2초 기다리지 않고 바로 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h

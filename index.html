@@ -381,6 +381,13 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
   animation: gmArrow 1.6s ease-in-out infinite;
 }
 @keyframes gmArrow { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+/* 톡 눌렀을 때 — 발동하지 않고 "아래로 당기세요" 안내만 살짝 까닥인다 */
+.gelato-hint.nudge { animation: gmHintNudge .62s ease; }
+@keyframes gmHintNudge {
+  0%, 100% { transform: translateY(0); }
+  30% { transform: translateY(4px); }
+  62% { transform: translateY(-2px); }
+}
 
 /* 시트 — 닫힌 체로 DOM 에 있고, 열리면 올라온다 */
 body.sheet-open { overflow: hidden; }
@@ -3309,8 +3316,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
      크림은 완성 이미지를 세로로 네 띠(b1~b4)로 잘라 겹쳐 두고, 띠마다 제 차례에
      아래에서 떠오르며 부풀었다 가라앉아 '얹히는' 결을 만든다.
      ============================================================ */
-  var GELATO_SWIPE = 24;      /* 이만큼(px) 아래로 당기면 레버가 내려간다 */
-  var GELATO_SPIN_MS = 2000;  /* 아이스크림이 다 쌓이는 시간 — 이 뒤에 시트가 열린다 */
+  var GELATO_DRAG_TRIGGER = 44;  /* 이만큼(px) 아래로 당기는 순간 발동 — 손을 떼기 전이라도 */
+  var GELATO_DRAG_MAX = 56;      /* 레버가 끝까지 눌린 모습이 되는 이동량 */
+  var GELATO_SPIN_MS = 2000;     /* 아이스크림이 다 쌓이는 시간 — 이 뒤에 시트가 열린다 */
   var GM = (typeof GELATO_IMG !== 'undefined' && GELATO_IMG) ? GELATO_IMG : null;
 
   function gmPos(m) {
@@ -4962,8 +4970,15 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     },
     'reload': function () { loadPublic(); },
     'go-apply': function () { go('apply'); },
-    /* 젤라또 기계 → 1초 뒤 '현재 일정' 시트 */
-    'gelato-turn': function () { turnGelato(); },
+    /* 젤라또 기계 — 아직 안 뽑은 상태에서는 톡 눌러도 나오지 않는다(레버를 44px 넘게 당겨야 함).
+       이미 뽑은 기계는 누르면 바로 '현재 일정' 시트를 연다. 키보드(Enter·Space)만 바로 발동. */
+    'gelato-turn': function (el, e) {
+      if (view.gelatoOpen) return;
+      if (view.gelatoTurned) { openSchedule(); return; }
+      if (view.gelatoSpinning) return;
+      if (e && e.detail === 0) { turnGelato(); return; }   /* 키보드 활성화 — 접근성 */
+      nudgeGelatoHint();
+    },
     'schedule-open': function () { openSchedule(); },      /* 타이머가 부르는 내부 액션(테스트도 쓴다) */
     'schedule-close': function () { closeSchedule(); },
     'schedule-apply': function () { go('apply'); },         /* 시트 닫고 신청 화면으로 */
@@ -5927,11 +5942,14 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
   }
 
-  /* ---------- 소프트아이스크림 머신 제스처 — 레버 당기기 · 톡 누르기 ----------
+  /* ---------- 소프트아이스크림 머신 제스처 — 레버 당기기 ----------
      포인터 이벤트로 터치와 마우스를 함께 받는다(아이폰 사파리 포함).
-     레버 자리(touch-action:none)에서 아래로 끌면 레버가 따라 내려가고,
-     24px 넘게 당기거나 톡 누르면 아이스크림이 나오기 시작한다. */
-  var gdrag = { on: false, id: null, x: 0, y: 0, dy: 0, moved: false, anymove: false, el: null, lever: null };
+     레버 자리(touch-action:none)에서 아래로 끌면 레버가 손끝을 따라 내려가고,
+     임계 거리(44px)에 닿는 순간 — 손을 떼기 전이라도 — 아이스크림이 나오기 시작한다.
+     임계 전에 손을 떼면 발동하지 않고 레버만 0px 로 부드럽게 돌아간다.
+     톡 누르기만 해서는 나오지 않는다(안내 문구만 살짝 강조).
+     한 번 뽑은 기계(.turned)는 누르거나 당기면 곧바로 '현재 일정' 시트를 다시 연다. */
+  var gdrag = { on: false, id: null, x: 0, y: 0, dy: 0, anymove: false, fired: false, giveUp: false, el: null, lever: null };
 
   function gelatoNodeOf(node) {
     while (node && node.getAttribute) {
@@ -5944,15 +5962,35 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function leverOf(el) {
     try { return (el && el.querySelector) ? el.querySelector('.gm-lever') : null; } catch (e) { return null; }
   }
+  /* 톡 눌렀을 때 — 레버를 당기라는 안내 문구만 살짝 강조한다(발동하지 않는다) */
+  function nudgeGelatoHint() {
+    if (typeof document === 'undefined' || !document.querySelector) return;
+    try {
+      var hint = document.querySelector('.gelato-hint');
+      if (hint && hint.classList && hint.classList.add) {
+        hint.classList.remove('nudge');
+        void hint.offsetWidth;          /* 다시 붙여도 애니메이션이 처음부터 재생되게 */
+        hint.classList.add('nudge');
+      }
+    } catch (e) {}
+  }
+  function resetGelatoDrag() {
+    var lv = gdrag.lever;
+    gdrag.on = false; gdrag.el = null; gdrag.lever = null;
+    gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
+    if (lv && lv.style) lv.style.transform = '';   /* 임계 전에 놓으면 레버가 원위치로 */
+  }
   function onGelatoDown(e) {
     if (!e || view.gelatoOpen || view.gelatoSpinning) return;
     if (e.button != null && e.button !== 0) return;
     var el = gelatoNodeOf(e.target);
     if (!el) return;
+    /* 이미 한 번 뽑은 기계는 누르거나 당기면 바로 '현재 일정' 시트를 다시 연다 */
+    if (view.gelatoTurned) { openSchedule(); return; }
     gdrag.on = true; gdrag.el = el; gdrag.lever = leverOf(el);
     gdrag.id = (e.pointerId == null ? null : e.pointerId);
     gdrag.x = Number(e.clientX || 0); gdrag.y = Number(e.clientY || 0);
-    gdrag.dy = 0; gdrag.moved = false; gdrag.anymove = false;
+    gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
   }
   function onGelatoMove(e) {
     if (!gdrag.on || !e) return;
@@ -5960,32 +5998,34 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var dx = Number(e.clientX || 0) - gdrag.x;
     var dy = Number(e.clientY || 0) - gdrag.y;
     if (Math.abs(dy) > 8 || Math.abs(dx) > 8) gdrag.anymove = true;
-    if (!gdrag.moved && Math.abs(dx) > Math.abs(dy) + 8) return;   /* 가로로 끌면 양보 */
+    if (gdrag.fired) return;                                       /* 이미 발동 — 애니메이션에 맡긴다 */
+    if (Math.abs(dx) > Math.abs(dy) + 8) {                         /* 가로로 끌면 양보(스크롤 등) */
+      gdrag.giveUp = true;
+      return;
+    }
+    if (gdrag.giveUp) return;
     if (dy < 0) return;                                            /* 위로 미는 건 무시 */
     gdrag.dy = dy;
-    if (dy > 6) gdrag.moved = true;
     var lv = gdrag.lever;
     if (lv && lv.style) {
-      /* 손끝을 따라 레버가 내려간다 — 60px 당기면 끝까지 눌린 모습 */
-      var k = dy / 60; if (k > 1) k = 1;
+      /* 손끝을 따라 레버가 내려간다 — 56px 당기면 끝까지 눌린 모습 */
+      var k = dy / GELATO_DRAG_MAX; if (k > 1) k = 1;
       lv.style.transform = 'rotate(' + (-7 * k).toFixed(2) + 'deg) scaleY(' + (1 - 0.2 * k).toFixed(3) + ')';
+    }
+    /* 임계 거리에 닿는 순간 — 손을 떼기 전이라도 — 딱 걸리며 발동한다 */
+    if (dy >= GELATO_DRAG_TRIGGER) {
+      gdrag.fired = true;
+      turnGelato();
     }
   }
   function onGelatoUp() {
     if (!gdrag.on) return;
-    var dy = gdrag.dy, anymove = gdrag.anymove, lv = gdrag.lever;
-    gdrag.on = false; gdrag.el = null; gdrag.lever = null;
-    gdrag.dy = 0; gdrag.moved = false; gdrag.anymove = false;
-    if (lv && lv.style) lv.style.transform = '';
-    /* 아래로 24px 넘게 당겼거나, 끌지 않고 톡 누른 경우에만 아이스크림이 나온다 */
-    if (dy >= GELATO_SWIPE || !anymove) turnGelato();
+    var dy = gdrag.dy, fired = gdrag.fired, giveUp = gdrag.giveUp;
+    resetGelatoDrag();
+    if (fired) return;                                             /* 임계에서 이미 발동됨 */
+    if (!giveUp && dy >= GELATO_DRAG_TRIGGER) turnGelato();        /* 이동 이벤트가 없던 경우의 안전망 */
   }
-  function onGelatoCancel() {
-    var lv = gdrag.lever;
-    gdrag.on = false; gdrag.el = null; gdrag.lever = null;
-    gdrag.dy = 0; gdrag.moved = false; gdrag.anymove = false;
-    if (lv && lv.style) lv.style.transform = '';
-  }
+  function onGelatoCancel() { resetGelatoDrag(); }
 
   function bind() {
     document.addEventListener('click', onClick);
@@ -6029,6 +6069,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       applyData: applyData, submitApply: submitApply,
       onClick: onClick, onChange: onChange, onInput: onInput, waitModal: waitModal,
       onGelatoDown: onGelatoDown, onGelatoMove: onGelatoMove, onGelatoUp: onGelatoUp, onGelatoCancel: onGelatoCancel,
+      nudgeGelatoHint: nudgeGelatoHint, GELATO_DRAG_TRIGGER: GELATO_DRAG_TRIGGER, GELATO_DRAG_MAX: GELATO_DRAG_MAX,
       gelatoSection: gelatoSection, scheduleSheet: scheduleSheet, scheduleBody: scheduleBody,
       turnGelato: turnGelato, openSchedule: openSchedule, closeSchedule: closeSchedule,
       adminSelected: adminSelected, selectedList: selectedList, contactsText: contactsText,

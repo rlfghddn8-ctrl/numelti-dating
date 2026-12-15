@@ -373,6 +373,13 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
   animation: gmArrow 1.6s ease-in-out infinite;
 }
 @keyframes gmArrow { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+/* 톡 눌렀을 때 — 발동하지 않고 "아래로 당기세요" 안내만 살짝 까닥인다 */
+.gelato-hint.nudge { animation: gmHintNudge .62s ease; }
+@keyframes gmHintNudge {
+  0%, 100% { transform: translateY(0); }
+  30% { transform: translateY(4px); }
+  62% { transform: translateY(-2px); }
+}
 
 /* 시트 — 닫힌 체로 DOM 에 있고, 열리면 올라온다 */
 body.sheet-open { overflow: hidden; }
