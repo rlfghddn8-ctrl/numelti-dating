@@ -225,14 +225,56 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
 /* 콘 + 아이스크림은 한 덩어리로 살짝 돌아간다 (콘 허리 중심이 축) */
 .gm-cone-group { left: 0; top: 0; width: 100%; height: 100%; z-index: 2; transform-origin: 50% 82.2%; }
 .gm-cone { filter: drop-shadow(0 7px 9px rgba(146, 100, 56, .18)); }
-.gm-cream { clip-path: inset(100% 0 0 0); }
-.gm-cream img { filter: drop-shadow(0 3px 4px rgba(150, 108, 62, .14)); }
-/* 노즐에서 콘으로 이어지는 가는 크림 줄기 */
+/* 크림 — 승인된 완성 그림 한 장을 세로로 네 띠로 잘라 겹쳐 둔다.
+   b1(맨 아래 코일) → b4(꼭대기 팁) 순서로 제 차례에 떠오르며 얹힌다.
+   띠끼리 겹치는 자리는 같은 그림의 같은 픽셀이라 이음매가 보이지 않는다.
+   clip-path·mask 의 % 는 모두 크림 그림(457,517 · 284x315) 기준. */
+.gm-cream { z-index: 1; filter: drop-shadow(0 3px 4px rgba(150, 108, 62, .14)); }
+.gm-band { position: absolute; inset: 0; display: block; opacity: 0; will-change: transform, opacity; }
+.gm-band-img { display: block; width: 100%; height: 100%; }
+.gm-b1 {
+  clip-path: inset(78.73% 0 0 0); transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #0000 75.6%, #000 82.2%, #000 100%);
+  mask-image: linear-gradient(to bottom, #0000 75.6%, #000 82.2%, #000 100%);
+}
+.gm-b2 {
+  clip-path: inset(58.41% 0 16.83% 0); transform-origin: 50% 83.2%;
+  -webkit-mask-image: linear-gradient(to bottom, #0000 55.2%, #000 61.8%, #000 100%);
+  mask-image: linear-gradient(to bottom, #0000 55.2%, #000 61.8%, #000 100%);
+}
+.gm-b3 {
+  clip-path: inset(34.29% 0 37.14% 0); transform-origin: 50% 62.9%;
+  -webkit-mask-image: linear-gradient(to bottom, #0000 31.1%, #000 37.7%, #000 100%);
+  mask-image: linear-gradient(to bottom, #0000 31.1%, #000 37.7%, #000 100%);
+}
+.gm-b4 {
+  clip-path: inset(0 0 61.27% 0); transform-origin: 50% 38.7%;
+}
+/* 노즐에서 내려오는 꾸덕한 크림 줄기 — top 은 노즐 끝, height 를 늘렸다 줄이며
+   콘에 닿은 뒤에는 쌓이는 크림 꼭대기를 계속 따라간다. */
 .gm-stream {
-  left: 48.2%; top: 41.1%; width: 3.6%; height: 25.6%; z-index: 1;
-  border-radius: 999px; opacity: 0; transform-origin: 50% 0; transform: scaleY(0);
-  background: linear-gradient(180deg, #FFFDF8 0%, #FBF5EA 45%, #F0E3CE 100%);
-  box-shadow: inset -2px 0 0 rgba(206, 180, 148, .35), 0 0 6px rgba(255, 253, 246, .8);
+  position: absolute; display: block; pointer-events: none;
+  left: 46.9%; top: 40%; width: 5.8%; height: 0; z-index: 1;
+  border-radius: 999px; opacity: 0; will-change: height;
+}
+.gm-stream-body {
+  position: absolute; inset: 0; border-radius: 999px;
+  background-image:
+    /* 짜여 나오는 결 — 비스듬한 옅은 띠라야 '빙글 감긴 로프'로 보인다 */
+    repeating-linear-gradient(150deg, rgba(255, 253, 246, .10) 0 4px, rgba(198, 168, 128, .05) 4px 11px),
+    /* 단면을 둥글게 보이게 하는 좌우 음영 (크림 그림과 같은 색) */
+    linear-gradient(90deg,
+      #D6C1A0 0%, #E8DBC5 11%, #F3E9D8 27%, #F9F2E2 44%,
+      #FAF4E5 58%, #F0E5D1 76%, #DFCDAE 91%, #C6AD87 100%);
+  box-shadow: inset -2px 0 3px rgba(170, 138, 98, .20), 0 1px 3px rgba(150, 110, 70, .16);
+}
+/* 줄기가 크림에 닿는 자리에 고이는 크림 덩이 — 얹히는 순간의 뭉침 */
+.gm-stream-foot {
+  position: absolute; left: 50%; bottom: 0; width: 250%; aspect-ratio: 2.1 / 1;
+  border-radius: 50%; opacity: 0;
+  transform: translate(-50%, 44%) scale(.4, .3);
+  background: radial-gradient(closest-side at 50% 42%, #F8F1E1 0%, #F1E6D2 54%, #E6D5B8 84%, rgba(224, 206, 176, .55) 100%);
+  box-shadow: 0 2px 3px rgba(150, 110, 70, .12);
 }
 .gm-lever {
   z-index: 3; transform-origin: 49% 84.5%;
@@ -245,46 +287,84 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
 }
 .gelato-mach:active .gm-lever-hit { cursor: grabbing; }
 
-.gelato-mach.spinning .gm-lever { animation: gmLeverPull 1s cubic-bezier(.32, .68, .32, 1) both; }
-.gelato-mach.spinning .gm-cone-group { animation: gmConeTurn 1s cubic-bezier(.34, .12, .38, 1) both; }
-.gelato-mach.spinning .gm-cream { animation: gmCreamFill 1s cubic-bezier(.42, .04, .52, 1) both; }
-.gelato-mach.spinning .gm-stream { animation: gmStream 1s ease-out both; }
-.gelato-mach.turned .gm-cream { clip-path: inset(0 0 0 0); }
+/* 한 번 뽑은 기계는 완성된 모습으로 남는다 */
+.gelato-mach.turned .gm-band { opacity: 1; }
+
+/* 2초 타임라인 — 레버가 내려가고(0~0.47s) → 줄기가 콘까지 내려가고(0~0.47s)
+   → 1단(0.47s) · 2단(0.79s) · 3단(1.11s) · 꼭대기 팁(1.43s)이 차례로 얹히고
+   → 1.8s 에 줄기가 끊어지고 → 2.0s 에 가지런히 앉는다. */
+.gelato-mach.spinning .gm-lever { animation: gmLeverPull 2s cubic-bezier(.4, 0, .3, 1) both; }
+.gelato-mach.spinning .gm-cone-group { animation: gmConeTurn 2s cubic-bezier(.4, 0, .3, 1) both; }
+.gelato-mach.spinning .gm-stream { animation: gmStream 2s linear both; }
+.gelato-mach.spinning .gm-stream-foot { animation: gmStreamFoot 2s linear both; }
+.gelato-mach.spinning .gm-b1 { animation: gmBandRise .24s cubic-bezier(.18, .86, .3, 1.1) .47s both; }
+.gelato-mach.spinning .gm-b2 { animation: gmBandRise .24s cubic-bezier(.18, .86, .3, 1.1) .79s both; }
+.gelato-mach.spinning .gm-b3 { animation: gmBandRise .24s cubic-bezier(.18, .86, .3, 1.1) 1.11s both; }
+.gelato-mach.spinning .gm-b4 { animation: gmBandRise .26s cubic-bezier(.18, .86, .3, 1.1) 1.43s both; }
 
 /* 레버: 콘솔 중심을 축으로 앞으로 눌린다(짧아지며 살짝 기운다) */
 @keyframes gmLeverPull {
   0%   { transform: rotate(0deg) scaleY(1); }
-  14%  { transform: rotate(-7deg) scaleY(.8); }
-  58%  { transform: rotate(-7deg) scaleY(.8); }
-  82%  { transform: rotate(-1deg) scaleY(.99); }
-  100% { transform: rotate(0deg) scaleY(1); }
+  9%   { transform: rotate(-7.5deg) scaleY(.78); }
+  20%  { transform: rotate(-6.2deg) scaleY(.84); }
+  72%  { transform: rotate(-6.2deg) scaleY(.84); }
+  87%  { transform: rotate(1deg) scaleY(1.01); }
+  94%, 100% { transform: rotate(0deg) scaleY(1); }
 }
-/* 콘: 채워지는 동안 살짝 돌아갔다 제자리로 (마지막 프레임 = 승인된 모습) */
+/* 콘: 크림을 받는 동안 살짝씩 돌아가고(좌우 스월) 마지막엔 정자세 */
 @keyframes gmConeTurn {
-  0%   { transform: rotate(0deg) translateX(0); }
-  22%  { transform: rotate(-5.2deg) translateX(-1.1%); }
-  52%  { transform: rotate(3.6deg) translateX(1%); }
-  78%  { transform: rotate(-1.8deg) translateX(-.5%); }
-  100% { transform: rotate(0deg) translateX(0); }
+  0%   { transform: rotate(0deg) scaleX(1); }
+  11%  { transform: rotate(-2.6deg) scaleX(1.04); }
+  26%  { transform: rotate(3.2deg) scaleX(.98); }
+  41%  { transform: rotate(-3.4deg) scaleX(1.045); }
+  56%  { transform: rotate(3.2deg) scaleX(.98); }
+  70%  { transform: rotate(-2.8deg) scaleX(1.035); }
+  82%  { transform: rotate(2.2deg) scaleX(.99); }
+  91%  { transform: rotate(-.7deg) scaleX(1.005); }
+  100% { transform: rotate(0deg) scaleX(1); }
 }
-/* 크림: 콘 위에서부터 차올라 콘 꼭대기(노즐)까지 */
-@keyframes gmCreamFill {
-  0%, 16% { clip-path: inset(100% 0 0 0); }
-  100%    { clip-path: inset(0 0 0 0); }
+/* 한 띠가 얹히는 결: 아래에서 떠오르며 납작했다가 살짝 부풀어 앉는다 */
+@keyframes gmBandRise {
+  0%   { opacity: 0; transform: translateY(8%) scale(.86, .72); }
+  46%  { opacity: 1; transform: translateY(-1.8%) scale(1.05, 1.07); }
+  72%  { opacity: 1; transform: translateY(.9%) scale(.99, .97); }
+  100% { opacity: 1; transform: translateY(0) scale(1, 1); }
 }
+/* 줄기 길이 = 지금 쌓인 크림 꼭대기까지 (height % 는 1200 장면 기준) */
 @keyframes gmStream {
-  0%   { opacity: 0; transform: scaleY(.04); }
-  10%  { opacity: 1; transform: scaleY(.5); }
-  20%  { opacity: 1; transform: scaleY(1); }
-  72%  { opacity: 1; transform: scaleY(1); }
-  90%  { opacity: 0; transform: scaleY(1); }
-  100% { opacity: 0; transform: scaleY(1); }
+  0%    { height: 0;     opacity: 0; }
+  2.5%  { height: 3.4%;  opacity: 1; }
+  9%    { height: 13%;   opacity: 1; }
+  20%   { height: 24.4%; opacity: 1; }
+  25.8% { height: 25.8%; opacity: 1; }   /* 주우우욱 — 콘 입구 안쪽까지 닿는다 */
+  32.5% { height: 23.7%; opacity: 1; }   /* 1단이 받아 올림 */
+  39.5% { height: 23.7%; opacity: 1; }
+  48.5% { height: 18.4%; opacity: 1; }   /* 2단 */
+  55.5% { height: 18.4%; opacity: 1; }
+  64.5% { height: 12.1%; opacity: 1; }   /* 3단 */
+  71.5% { height: 12.1%; opacity: 1; }
+  80.5% { height: 3.1%;  opacity: 1; }   /* 꼭대기 팁 */
+  88%   { height: 2.9%;  opacity: 1; }
+  91%   { height: 1.2%;  opacity: 1; }   /* 꼭대기에서 끊어짐 */
+  93.5% { height: .3%;   opacity: 0; }
+  100%  { height: 0;     opacity: 0; }
+}
+@keyframes gmStreamFoot {
+  0%, 16% { opacity: 0; transform: translate(-50%, 44%) scale(.4, .3); }
+  28%     { opacity: .9; transform: translate(-50%, 44%) scale(1, 1); }
+  88%     { opacity: .9; transform: translate(-50%, 44%) scale(1, 1); }
+  93%     { opacity: 0; transform: translate(-50%, 44%) scale(.5, .4); }
+  100%    { opacity: 0; transform: translate(-50%, 44%) scale(.5, .4); }
 }
 @media (prefers-reduced-motion: reduce) {
   .gelato-mach.spinning .gm-lever,
   .gelato-mach.spinning .gm-cone-group,
-  .gelato-mach.spinning .gm-cream { animation-duration: .01s; }
-  .gelato-mach.spinning .gm-stream { animation-duration: .01s; }
+  .gelato-mach.spinning .gm-stream,
+  .gelato-mach.spinning .gm-stream-foot,
+  .gelato-mach.spinning .gm-b1,
+  .gelato-mach.spinning .gm-b2,
+  .gelato-mach.spinning .gm-b3,
+  .gelato-mach.spinning .gm-b4 { animation-duration: .01s; animation-delay: 0s; }
 }
 .gelato-hint { margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .gelato-hint b { color: var(--brown); }

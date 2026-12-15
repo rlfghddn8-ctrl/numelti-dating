@@ -417,11 +417,14 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   /* ============================================================
      소프트아이스크림 머신 → '현재 일정' 시트
      승인된 클레이 3D 이미지 두 장(빈 콘 / 아이스크림)을 레이어로 쪼개 두고,
-     레버를 아래로 당기면 레버가 눌리고 → 크림이 콘 위로 차오르며 콘이 살짝 돌고
-     → 1초 뒤 일정 목록이 팝업 시트로 열린다. 일정은 본문이 아니라 시트 안에만 산다.
+     레버를 아래로 당기면 레버가 눌리고 → 노즐에서 꾸덕한 크림 줄기가 콘까지 이어져 내려가
+     → 콘이 살짝 돌아가며 크림이 1단·2단·3단·꼭대기 팁 순서로 층층이 얹힌다
+     → 2초 뒤 일정 목록이 팝업 시트로 열린다. 일정은 본문이 아니라 시트 안에만 산다.
+     크림은 완성 이미지를 세로로 네 띠(b1~b4)로 잘라 겹쳐 두고, 띠마다 제 차례에
+     아래에서 떠오르며 부풀었다 가라앉아 '얹히는' 결을 만든다.
      ============================================================ */
   var GELATO_SWIPE = 24;      /* 이만큼(px) 아래로 당기면 레버가 내려간다 */
-  var GELATO_SPIN_MS = 1000;  /* 아이스크림이 나오는 시간 — 이 뒤에 시트가 열린다 */
+  var GELATO_SPIN_MS = 2000;  /* 아이스크림이 다 쌓이는 시간 — 이 뒤에 시트가 열린다 */
   var GM = (typeof GELATO_IMG !== 'undefined' && GELATO_IMG) ? GELATO_IMG : null;
 
   function gmPos(m) {
@@ -439,14 +442,20 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (!GM || !GM[key]) return '';
     return '<img class="' + cls + '" src="' + GM[key].src + '" alt="" draggable="false">';
   }
-  /* 장면 = 본체(레버·콘을 지운 기계) + 크림 줄기 + 콘·크림(한 덩어리로 도는 그룹) + 레버 */
+  /* 장면 = 본체(레버·콘을 지운 기계) + 크림 줄기 + 콘·크림(한 덩어리로 도는 그룹) + 레버
+     크림은 같은 그림 네 장을 띠별로 잘라(b1 아래 → b4 꼭대기) 겹쳐 둔 것이라
+     다 쌓이면 승인된 완성 이미지와 픽셀이 같다. */
   function gelatoScene() {
     if (!GM) return '';
+    var bands = ['gm-b1', 'gm-b2', 'gm-b3', 'gm-b4'].map(function (cls) {
+      return '<span class="gm-band ' + cls + '">' + gmFill('cream', 'gm-band-img') + '</span>';
+    }).join('');
     var cream = GM.cream ? '<span class="gm-layer gm-cream" style="' + gmPos(GM.cream) + '">' +
-      gmFill('cream', 'gm-cream-img') + '</span>' : '';
+      bands + '</span>' : '';
     return '<span class="gm-scene">' +
       gmLayer('base', 'gm-base') +
-      '<span class="gm-layer gm-stream"></span>' +
+      '<span class="gm-stream"><span class="gm-stream-body"></span>' +
+      '<span class="gm-stream-foot"></span></span>' +
       '<span class="gm-layer gm-cone-group">' + gmLayer('cone', 'gm-cone') + cream + '</span>' +
       gmLayer('lever', 'gm-lever') +
       '<span class="gm-layer gm-lever-hit"></span>' +
@@ -499,7 +508,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div></div>';
   }
 
-  /* 레버 당김: 레버가 내려가고 아이스크림이 나온다 → 1초 뒤 시트가 열린다 */
+  /* 레버 당김: 레버가 내려가고 2초에 걸쳐 아이스크림이 쌓인다 → 그 뒤 시트가 열린다 */
   function turnGelato() {
     if (view.gelatoOpen) return;
     if (view.gelatoTurned) { openSchedule(); return; }   /* 이미 한 번 뽑은 기계는 바로 열기 */
