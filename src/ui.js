@@ -197,7 +197,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
   function go(mode) {
     /* 다른 화면으로 나가면 '현재 일정' 시트는 닫아 둔다(돌린 기계 상태는 남긴다) */
-    if (mode !== 'intro') { view.gelatoOpen = false; view.gelatoOpening = false; }
+    if (mode !== 'intro') { view.gelatoOpen = false; view.gelatoOpening = false; view.gelatoSpinning = false; }
     view.mode = mode;
     setHash(mode);
     render();
@@ -416,50 +416,42 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
   /* ============================================================
      소프트아이스크림 머신 → '현재 일정' 시트
-     승인된 클레이 3D 이미지 두 장(빈 콘 / 아이스크림)을 레이어로 쪼개 두고,
-     레버를 아래로 당기면 레버가 눌리고 → 노즐에서 꾸덕한 크림 줄기가 콘까지 이어져 내려가
-     → 콘이 살짝 돌아가며 크림이 1단·2단·3단·꼭대기 팁 순서로 층층이 얹힌다
-     → 2초 뒤 일정 목록이 팝업 시트로 열린다. 일정은 본문이 아니라 시트 안에만 산다.
-     크림은 완성 이미지를 세로로 네 띠(b1~b4)로 잘라 겹쳐 두고, 띠마다 제 차례에
-     아래에서 떠오르며 부풀었다 가라앉아 '얹히는' 결을 만든다.
+     승인된 클레이 3D 영상(numelti-dating-3d/soft-clay-square-1.mp4)을 그대로 쓴다.
+     레버를 아래로 44px 넘게 당기는 순간 — 손을 떼기 전이라도 — 영상이 소리와 함께
+     처음부터 재생되고, 영상이 끝나면(약 3.03초) 일정 목록이 팝업 시트로 열린다.
+     일정은 본문이 아니라 시트 안에만 산다.
+     · 영상은 build.py 가 인라인하지 않고 정적 파일(gelato-clay.mp4, 172KB)로 서빙한다.
+     · 첫 프레임을 poster(gelato-poster.webp)로 깔아 두어 로딩 중에도 빈 콘이 보인다.
+     · 영상이 끝난 뒤에는 마지막 프레임(gelato-done.webp)을 그대로 세워 둔다.
      ============================================================ */
   var GELATO_DRAG_TRIGGER = 44;  /* 이만큼(px) 아래로 당기는 순간 발동 — 손을 떼기 전이라도 */
-  var GELATO_DRAG_MAX = 56;      /* 레버가 끝까지 눌린 모습이 되는 이동량 */
-  var GELATO_SPIN_MS = 2000;     /* 아이스크림이 다 쌓이는 시간 — 이 뒤에 시트가 열린다 */
-  var GM = (typeof GELATO_IMG !== 'undefined' && GELATO_IMG) ? GELATO_IMG : null;
+  var GELATO_DRAG_MAX = 56;      /* 레버 표시가 끝까지 내려가는 이동량 */
+  var GELATO_SPIN_MS = 3600;     /* 안전망 — 보통은 영상이 끝나는 3.03초(ended)에 시트가 열린다 */
+  var GELATO_VIDEO = 'gelato-clay.mp4';
+  var GELATO_POSTER = 'gelato-poster.webp';
+  var GELATO_DONE = 'gelato-done.webp';
+  /* 영상 재생은 한 번만 — ended 와 안전망 타이머가 겹쳐도 시트는 한 번만 열린다 */
+  var gspin = { timer: null, done: false };
 
-  function gmPos(m) {
-    /* 1200x1200 원본 좌표를 % 로 (1200 / 100 = 12) */
-    var P = function (v) { return (v / 12).toFixed(3) + '%'; };
-    return 'left:' + P(m.x) + ';top:' + P(m.y) + ';' +
-      'width:' + P(m.w) + ';height:' + P(m.h);
+  function gelatoVideoEl(node) {
+    try { return (node && node.querySelector) ? node.querySelector('.gm-video') : null; } catch (e) { return null; }
   }
-  function gmLayer(key, cls) {
-    if (!GM || !GM[key]) return '';
-    return '<img class="gm-layer ' + cls + '" src="' + GM[key].src + '" alt="" ' +
-      'style="' + gmPos(GM[key]) + '" draggable="false">';
+  function gelatoMachEl() {
+    if (gdrag.el) return gdrag.el;
+    try { return document.querySelector ? document.querySelector('.gelato-mach') : null; } catch (e) { return null; }
   }
-  function gmFill(key, cls) {
-    if (!GM || !GM[key]) return '';
-    return '<img class="' + cls + '" src="' + GM[key].src + '" alt="" draggable="false">';
-  }
-  /* 장면 = 본체(레버·콘을 지운 기계) + 크림 줄기 + 콘·크림(한 덩어리로 도는 그룹) + 레버
-     크림은 같은 그림 네 장을 띠별로 잘라(b1 아래 → b4 꼭대기) 겹쳐 둔 것이라
-     다 쌓이면 승인된 완성 이미지와 픽셀이 같다. */
+  /* 장면 = 영상(한 장) + 레버를 잡는 자리 + 손끝을 따라 내려가는 잡기 표시.
+     한 번 뽑은 뒤에는 영상 대신 마지막 프레임 그림을 세워 둔다(스월이 튀지 않게). */
   function gelatoScene() {
-    if (!GM) return '';
-    var bands = ['gm-b1', 'gm-b2', 'gm-b3', 'gm-b4'].map(function (cls) {
-      return '<span class="gm-band ' + cls + '">' + gmFill('cream', 'gm-band-img') + '</span>';
-    }).join('');
-    var cream = GM.cream ? '<span class="gm-layer gm-cream" style="' + gmPos(GM.cream) + '">' +
-      bands + '</span>' : '';
-    return '<span class="gm-scene">' +
-      gmLayer('base', 'gm-base') +
-      '<span class="gm-stream"><span class="gm-stream-body"></span>' +
-      '<span class="gm-stream-foot"></span></span>' +
-      '<span class="gm-layer gm-cone-group">' + gmLayer('cone', 'gm-cone') + cream + '</span>' +
-      gmLayer('lever', 'gm-lever') +
-      '<span class="gm-layer gm-lever-hit"></span>' +
+    var film = view.gelatoTurned
+      ? '<img class="gm-video gm-still" src="' + GELATO_DONE + '" alt="" draggable="false">'
+      : '<video class="gm-video" src="' + GELATO_VIDEO + '" poster="' + GELATO_POSTER + '"' +
+        ' playsinline webkit-playsinline preload="auto" muted disablepictureinpicture' +
+        ' disableremoteplayback aria-hidden="true"></video>';
+    return '<span class="gm-scene">' + film +
+      '<span class="gm-grab" aria-hidden="true"><span class="gm-grab-ring"></span>' +
+      '<span class="gm-grab-tip">↓</span></span>' +
+      '<span class="gm-lever-hit" aria-hidden="true"></span>' +
       '</span>';
   }
 
@@ -509,18 +501,92 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div></div>';
   }
 
-  /* 레버 당김: 레버가 내려가고 2초에 걸쳐 아이스크림이 쌓인다 → 그 뒤 시트가 열린다 */
+  /* 레버 당김: 영상이 소리와 함께 처음부터 재생되고, 다 나오면 시트가 열린다.
+     모바일(아이폰 사파리)은 '사용자 제스처 안에서' 재생을 시작해야 소리가 살아나므로
+     여기서는 렌더를 하지 않고 이미 잡혀 있는 <video> 노드를 그대로 재생한다 —
+     render() 를 부르면 노드가 새로 만들어져 제스처로 열어 둔 재생 권한과 재생 위치가 날아간다. */
   function turnGelato() {
     if (view.gelatoOpen) return;
     if (view.gelatoTurned) { openSchedule(); return; }   /* 이미 한 번 뽑은 기계는 바로 열기 */
     if (view.gelatoSpinning) return;
     view.gelatoSpinning = true;
-    render();                                            /* spinning 클래스로 애니메이션 시작 */
-    if (typeof setTimeout !== 'function') { openSchedule(); return; }
-    setTimeout(openSchedule, GELATO_SPIN_MS);
+    gspin.done = false;
+    markGelato('spinning');                              /* .spinning — 상태를 DOM 에도 남긴다 */
+    playGelatoFilm();
+    if (typeof setTimeout !== 'function') { onGelatoFilmEnd(); return; }
+    armGelatoFinish();
+  }
+  /* 머신 버튼에 클래스를 직접 붙인다(다시 그리지 않는다) */
+  function markGelato(addCls, dropCls) {
+    var el = gelatoMachEl();
+    if (!el || !el.classList) return;
+    try {
+      if (dropCls) el.classList.remove(dropCls);
+      if (addCls) el.classList.add(addCls);
+    } catch (e) {}
+    try {
+      var hint = document.querySelector ? document.querySelector('.gelato-hint') : null;
+      if (hint) hint.innerHTML = gelatoHint();
+    } catch (e) {}
+  }
+  /* 소리 있는 재생 — 제스처 콜스택 안에서 그대로 부른다.
+     브라우저가 막으면(자동재생 정책) 음소거로라도 재생해 영상이 멈춰 보이지 않게 한다. */
+  function playGelatoFilm() {
+    var v = gelatoVideoEl(gelatoMachEl());
+    if (!v || !v.play) return null;
+    try { v.currentTime = 0; } catch (e) {}
+    try { v.muted = false; } catch (e) {}
+    try {
+      var p = v.play();
+      if (p && typeof p.then === 'function') {
+        p.then(null, function () {
+          try { v.muted = true; v.play(); } catch (e) {}
+        });
+      }
+    } catch (e) {
+      try { v.muted = true; v.play(); } catch (e2) {}
+    }
+    return v;
+  }
+  /* 아이폰 사파리 대비: 누르는 순간(제스처가 살아 있는 동안) 무음으로 한 번 play() 를 불러 두면
+     그 뒤 소리 있는 재생이 허용된다. 같은 틱에 멈추므로 화면에는 아무 변화도 없다. */
+  function primeGelatoFilm() {
+    var v = gelatoVideoEl(gelatoMachEl());
+    if (!v || !v.play) return;
+    try {
+      v.muted = true;
+      var p = v.play();
+      v.pause();
+      v.currentTime = 0;
+      if (p && typeof p.then === 'function') p.then(null, function () {});
+    } catch (e) {}
+  }
+  /* 톡 눌렀다 뗀 경우 — 미리 열어 둔 재생이 남지 않게 제자리로 돌린다 */
+  function stopGelatoFilm() {
+    var v = gelatoVideoEl(gelatoMachEl());
+    if (!v || !v.pause) return;
+    try { v.pause(); v.currentTime = 0; } catch (e) {}
+  }
+  /* 영상이 끝났거나(ended) 안전망 시간이 지났을 때 — 둘 중 먼저 닿는 쪽이 한 번만 시트를 연다 */
+  function armGelatoFinish() {
+    var v = gelatoVideoEl(gelatoMachEl());
+    if (v && v.addEventListener) {
+      try { v.addEventListener('ended', onGelatoFilmEnd); } catch (e) {}
+    }
+    if (gspin.timer) { try { clearTimeout(gspin.timer); } catch (e) {} }
+    gspin.timer = setTimeout(onGelatoFilmEnd, GELATO_SPIN_MS);
+  }
+  function onGelatoFilmEnd() {
+    if (gspin.timer) { try { clearTimeout(gspin.timer); } catch (e) {} gspin.timer = null; }
+    if (gspin.done) return;
+    gspin.done = true;
+    /* 영상이 도는 동안 신청서 등 다른 화면으로 갔으면 시트를 띄우지 않는다 */
+    if (view.mode !== 'intro') { view.gelatoSpinning = false; return; }
+    openSchedule();
   }
   function openSchedule() {
     if (view.gelatoOpen) return;
+    if (gspin.timer) { try { clearTimeout(gspin.timer); } catch (e) {} gspin.timer = null; }
     view.gelatoSpinning = false;
     view.gelatoTurned = true;
     view.gelatoOpen = true;
@@ -3051,12 +3117,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
 
   /* ---------- 소프트아이스크림 머신 제스처 — 레버 당기기 ----------
      포인터 이벤트로 터치와 마우스를 함께 받는다(아이폰 사파리 포함).
-     레버 자리(touch-action:none)에서 아래로 끌면 레버가 손끝을 따라 내려가고,
-     임계 거리(44px)에 닿는 순간 — 손을 떼기 전이라도 — 아이스크림이 나오기 시작한다.
-     임계 전에 손을 떼면 발동하지 않고 레버만 0px 로 부드럽게 돌아간다.
+     레버 자리(touch-action:none)에서 아래로 끌면 잡기 표시가 손끝을 따라 내려가고,
+     임계 거리(44px)에 닿는 순간 — 손을 떼기 전이라도 — 영상이 소리와 함께 시작된다.
+     임계 전에 손을 떼면 발동하지 않고 표시만 0px 로 부드럽게 돌아간다.
      톡 누르기만 해서는 나오지 않는다(안내 문구만 살짝 강조).
      한 번 뽑은 기계(.turned)는 누르거나 당기면 곧바로 '현재 일정' 시트를 다시 연다. */
-  var gdrag = { on: false, id: null, x: 0, y: 0, dy: 0, anymove: false, fired: false, giveUp: false, el: null, lever: null };
+  var gdrag = { on: false, id: null, x: 0, y: 0, dy: 0, anymove: false, fired: false, giveUp: false, el: null, grab: null };
 
   function gelatoNodeOf(node) {
     while (node && node.getAttribute) {
@@ -3066,8 +3132,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
     return null;
   }
-  function leverOf(el) {
-    try { return (el && el.querySelector) ? el.querySelector('.gm-lever') : null; } catch (e) { return null; }
+  function grabOf(el) {
+    try { return (el && el.querySelector) ? el.querySelector('.gm-grab') : null; } catch (e) { return null; }
   }
   /* 톡 눌렀을 때 — 레버를 당기라는 안내 문구만 살짝 강조한다(발동하지 않는다) */
   function nudgeGelatoHint() {
@@ -3082,10 +3148,14 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     } catch (e) {}
   }
   function resetGelatoDrag() {
-    var lv = gdrag.lever;
-    gdrag.on = false; gdrag.el = null; gdrag.lever = null;
+    var gb = gdrag.grab;
+    var fired = gdrag.fired;
+    gdrag.on = false; gdrag.el = null; gdrag.grab = null;
     gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
-    if (lv && lv.style) lv.style.transform = '';   /* 임계 전에 놓으면 레버가 원위치로 */
+    if (gb && gb.style) gb.style.transform = '';   /* 임계 전에 놓으면 표시가 원위치로 */
+    markGelato(null, 'is-dragging');
+    /* 임계 전에 놓았으면 미리 열어 둔 영상 재생도 되돌린다 */
+    if (!fired && !view.gelatoSpinning) stopGelatoFilm();
   }
   function onGelatoDown(e) {
     if (!e || view.gelatoOpen || view.gelatoSpinning) return;
@@ -3094,10 +3164,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (!el) return;
     /* 이미 한 번 뽑은 기계는 누르거나 당기면 바로 '현재 일정' 시트를 다시 연다 */
     if (view.gelatoTurned) { openSchedule(); return; }
-    gdrag.on = true; gdrag.el = el; gdrag.lever = leverOf(el);
+    gdrag.on = true; gdrag.el = el; gdrag.grab = grabOf(el);
     gdrag.id = (e.pointerId == null ? null : e.pointerId);
     gdrag.x = Number(e.clientX || 0); gdrag.y = Number(e.clientY || 0);
     gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
+    markGelato('is-dragging');
+    primeGelatoFilm();          /* 아이폰: 누르는 순간 무음 재생을 열어 둔다 */
   }
   function onGelatoMove(e) {
     if (!gdrag.on || !e) return;
@@ -3105,7 +3177,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     var dx = Number(e.clientX || 0) - gdrag.x;
     var dy = Number(e.clientY || 0) - gdrag.y;
     if (Math.abs(dy) > 8 || Math.abs(dx) > 8) gdrag.anymove = true;
-    if (gdrag.fired) return;                                       /* 이미 발동 — 애니메이션에 맡긴다 */
+    if (gdrag.fired) return;                                       /* 이미 발동 — 영상에 맡긴다 */
     if (Math.abs(dx) > Math.abs(dy) + 8) {                         /* 가로로 끌면 양보(스크롤 등) */
       gdrag.giveUp = true;
       return;
@@ -3113,11 +3185,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     if (gdrag.giveUp) return;
     if (dy < 0) return;                                            /* 위로 미는 건 무시 */
     gdrag.dy = dy;
-    var lv = gdrag.lever;
-    if (lv && lv.style) {
-      /* 손끝을 따라 레버가 내려간다 — 56px 당기면 끝까지 눌린 모습 */
-      var k = dy / GELATO_DRAG_MAX; if (k > 1) k = 1;
-      lv.style.transform = 'rotate(' + (-7 * k).toFixed(2) + 'deg) scaleY(' + (1 - 0.2 * k).toFixed(3) + ')';
+    var gb = gdrag.grab;
+    if (gb && gb.style) {
+      /* 손끝을 따라 잡기 표시가 내려간다 — 56px 당기면 끝까지 */
+      var my = dy; if (my > GELATO_DRAG_MAX) my = GELATO_DRAG_MAX;
+      gb.style.transform = 'translateY(' + my.toFixed(1) + 'px)';
     }
     /* 임계 거리에 닿는 순간 — 손을 떼기 전이라도 — 딱 걸리며 발동한다 */
     if (dy >= GELATO_DRAG_TRIGGER) {
@@ -3177,6 +3249,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       onClick: onClick, onChange: onChange, onInput: onInput, waitModal: waitModal,
       onGelatoDown: onGelatoDown, onGelatoMove: onGelatoMove, onGelatoUp: onGelatoUp, onGelatoCancel: onGelatoCancel,
       nudgeGelatoHint: nudgeGelatoHint, GELATO_DRAG_TRIGGER: GELATO_DRAG_TRIGGER, GELATO_DRAG_MAX: GELATO_DRAG_MAX,
+      GELATO_SPIN_MS: GELATO_SPIN_MS, GELATO_VIDEO: GELATO_VIDEO,
+      onGelatoFilmEnd: onGelatoFilmEnd, gelatoFilm: gelatoVideoEl,
       gelatoSection: gelatoSection, scheduleSheet: scheduleSheet, scheduleBody: scheduleBody,
       turnGelato: turnGelato, openSchedule: openSchedule, closeSchedule: closeSchedule,
       adminSelected: adminSelected, selectedList: selectedList, contactsText: contactsText,

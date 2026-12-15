@@ -278,22 +278,56 @@ def main():
     check("시트 안에 회차 카드", 'data-act="round-open" data-id="r-1"' in h)
     check("레버 안내 문구", "레버를 아래로 당기면" in h and "현재 일정</b> 보기" in h)
     check("시트 하단 지금 신청 버튼", 'data-act="schedule-apply"' in h and "지금 누멜티 신청하기" in h)
-    check("소프트아이스크림 레이어", all(k in h for k in
-          ('gm-base', 'gm-cone', 'gm-cream', 'gm-lever')), h[h.find("gm-scene"):][:200])
-    check("크림은 층층이 쌓이는 네 띠", all(k in h for k in ('gm-b1', 'gm-b2', 'gm-b3', 'gm-b4'))
-          and h.count('gm-band-img') == 4, h.count('gm-band-img'))
-    check("노즐에서 콘까지 이어지는 크림 줄기", 'gm-stream-body' in h and 'gm-stream-foot' in h)
+    check("머신은 클레이 영상 한 편으로 그린다",
+          '<video class="gm-video" src="gelato-clay.mp4"' in h and 'playsinline' in h,
+          h[h.find("gm-scene"):][:260])
+    check("로딩 중에도 빈 콘이 보이도록 첫 프레임 poster", 'poster="gelato-poster.webp"' in h)
+    check("소리 있는 재생을 위해 muted 속성으로 시작", ' preload="auto" muted' in h)
     check("레버 잡는 자리", 'gm-lever-hit' in h)
+    check("손끝을 따라 내려가는 잡기 표시", 'gm-grab' in h and 'gm-grab-tip' in h)
+    check("예전 조각 레이어는 사라졌다", not any(k in h for k in
+          ('gm-b1', 'gm-stream-body', 'gm-cone-group')), h[h.find("gm-scene"):][:200])
 
-    print("\n[소프트아이스크림 머신 — 레버를 일정 거리 이상 당겨야 아이스크림이 나온다]")
+    print("\n[소프트아이스크림 머신 — 레버를 일정 거리 이상 당겨야 영상이 시작된다]")
     c.eval("""
-    globalThis.__lever = __stub('lv');
+    globalThis.__classes = {};
+    globalThis.__lever = __stub('gb');
+    globalThis.__hint = { innerHTML: '' };
+    globalThis.__vid = {
+      muted: true, currentTime: 0, plays: 0, paused: true,
+      play: function () {
+        this.plays++; this.paused = false;
+        return { then: function (ok, fail) {
+          globalThis.__thenOk = ok; globalThis.__thenFail = fail;
+          if (ok) ok();              /* 실제 브라우저처럼 재생이 시작되면 곧바로 알린다 */
+          return this;
+        } };
+      },
+      pause: function () { this.paused = true; },
+      addEventListener: function (k, fn) { if (k === 'ended') globalThis.__onEnded = fn; }
+    };
     globalThis.__gEl = __stub('g');
     __gEl.setAttribute('data-gelato', '1');
-    __gEl.querySelector = function(){ return __lever; };
+    __gEl.classList = { add: function (k) { __classes[k] = 1; },
+                        remove: function (k) { delete __classes[k]; },
+                        contains: function (k) { return !!__classes[k]; },
+                        toggle: function () {} };
+    __gEl.querySelector = function (sel) {
+      if (sel === '.gm-video') return __vid;
+      if (sel === '.gm-grab') return __lever;
+      return null;
+    };
+    document.querySelector = function (sel) {
+      if (sel === '.gelato-hint') return __hint;
+      if (sel === '.gelato-mach') return __gEl;
+      return __stub('q');
+    };
     """)
     TRIGGER = js(c, "UI._internal.GELATO_DRAG_TRIGGER")
     check("임계 거리는 44px", TRIGGER == 44, TRIGGER)
+    check("영상 파일은 gelato-clay.mp4", js(c, "UI._internal.GELATO_VIDEO") == "gelato-clay.mp4")
+    SPIN_MS = js(c, "UI._internal.GELATO_SPIN_MS")
+    check("안전망 타이머는 영상(3.03초)보다 길다", SPIN_MS >= 3100, SPIN_MS)
 
     def gdown():
         c.eval("UI._internal.onGelatoDown({ target: __gEl, clientX: 100, clientY: 100, pointerId: 1, button: 0 });")
@@ -313,13 +347,14 @@ def main():
         """누름 → 이동 → 뗌"""
         gdown(); gmove(dx, dy); gup(dx, dy)
 
-    def lever_tf():
+    def grab_tf():
         return c.eval("String(__lever.style.transform || '')")
 
     tap()
     check("그냥 톡 누르면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
+    check("톡 누르면 소리 있는 재생 없음", js(c, "__vid.muted") is True
+          and js(c, "UI.view.gelatoTurned") is False)
     check("톡 누르면 아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
-    check("톡 누르면 기계도 그대로", js(c, "UI.view.gelatoTurned") is False)
     click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
     check("버튼 클릭(마우스·터치)만으로도 안 나옴", js(c, "UI.view.gelatoSpinning") is False
           and js(c, "UI.view.gelatoTurned") is False, html_of(c)[:0])
@@ -331,36 +366,61 @@ def main():
     check("가로로 끌면 양보", js(c, "UI.view.gelatoSpinning") is False, js(c, "UI.view.gelatoTurned"))
 
     gdown(); gmove(0, 28)
-    check("임계 전에는 레버만 따라 내려간다", "scaleY(" in lever_tf() and js(c, "UI.view.gelatoSpinning") is False,
-          lever_tf())
+    check("임계 전에는 잡기 표시가 손끝을 따라 내려간다",
+          "translateY(28" in grab_tf() and js(c, "UI.view.gelatoSpinning") is False, grab_tf())
+    check("잡고 있는 동안 드래그 클래스", js(c, "!!__classes['is-dragging']") is True)
+    check("임계 전에는 영상이 시작되지 않는다", js(c, "__vid.muted") is True
+          and js(c, "UI.view.gelatoSpinning") is False)
     gup(0, 28)
-    check("임계 전에 손을 떼면 레버가 원위치", lever_tf() == '', lever_tf())
+    check("임계 전에 손을 떼면 표시가 원위치", grab_tf() == '', grab_tf())
+    check("임계 전에 손을 떼면 드래그 클래스도 해제", js(c, "!!__classes['is-dragging']") is False)
     check("임계 전에 손을 떼면 발동 안 함", js(c, "UI.view.gelatoSpinning") is False and js(c, "UI.view.gelatoTurned") is False)
 
     c.eval("globalThis.__timers = []; setTimeout = function(fn, ms){ __timers.push({ ms: ms, fn: fn }); return 1; };")
     gdown(); gmove(0, TRIGGER - 1)
     check("임계 직전(%dpx)까지는 아직 안 나옴" % (TRIGGER - 1), js(c, "UI.view.gelatoSpinning") is False)
+    before = js(c, "__vid.plays")
     gmove(0, TRIGGER)
-    check("임계 거리(%dpx)에 닿는 즉시 — 손을 떼기 전에 — 발동" % TRIGGER,
+    check("임계 거리(%dpx)에 닿는 즉시 — 손을 떼기 전에 — 재생" % TRIGGER,
           js(c, "UI.view.gelatoSpinning") is True)
+    check("그 순간 영상이 처음부터 소리와 함께 재생", js(c, "__vid.muted") is False
+          and js(c, "__vid.currentTime") == 0 and js(c, "__vid.paused") is False,
+          (js(c, "__vid.muted"), js(c, "__vid.currentTime")))
+    check("영상 재생은 한 번만", js(c, "__vid.plays") == before + 1, (before, js(c, "__vid.plays")))
     gup(0, TRIGGER + 4)
     check("그대로 뗀 뒤에도 한 번만 뽑힌다", js(c, "UI.view.gelatoSpinning") is True
-          and js(c, "__timers.map(function(t){ return t.ms; })") == [2000],
+          and js(c, "__timers.map(function(t){ return t.ms; })") == [SPIN_MS],
           js(c, "__timers.map(function(t){ return t.ms; })"))
-    h = html_of(c)
-    check("뽑는 중 클래스", "gelato-mach spinning" in h, h[h.find("gelato-mach"):][:80])
-    check("뽑는 동안 안내 문구 교체", "아이스크림이 나오는 중" in h)
-    check("2초(2000ms) 뒤에 열리도록 예약", js(c, "__timers.map(function(t){ return t.ms; })") == [2000],
-          js(c, "__timers.map(function(t){ return t.ms; })"))
-    check("2초 전에는 시트가 닫혀 있다", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in h)
-    c.eval("__timers.pop().fn()")
+    check("뽑는 중 클래스", js(c, "!!__classes['spinning']") is True)
+    check("뽑는 동안 안내 문구 교체", "아이스크림이 나오는 중" in js(c, "__hint.innerHTML"))
+    check("영상이 끝나기 전에는 시트가 닫혀 있다", js(c, "UI.view.gelatoOpen") is False
+          and "sheet-back is-open" not in html_of(c))
+    check("안전망 타이머는 영상 길이보다 뒤에 걸린다", js(c, "__timers[0].ms") >= 3100, js(c, "__timers[0].ms"))
+
+    # 소리 있는 재생을 브라우저가 막은 경우 — 음소거로라도 재생을 이어 간다
+    plays = js(c, "__vid.plays")
+    c.eval("__thenFail()")
+    check("재생이 막히면 음소거로 폴백해 영상은 계속 나온다", js(c, "__vid.muted") is True
+          and js(c, "__vid.plays") == plays + 1 and js(c, "__vid.paused") is False,
+          (js(c, "__vid.muted"), js(c, "__vid.plays")))
+
+    c.eval("__onEnded && __onEnded()")
     drain(c)
     h = html_of(c)
-    check("2초 뒤 '현재 일정' 시트가 열림", js(c, "UI.view.gelatoOpen") is True and "sheet-back is-open" in h)
+    check("영상이 끝나면(ended) '현재 일정' 시트가 열림", js(c, "UI.view.gelatoOpen") is True
+          and "sheet-back is-open" in h)
     check("여는 애니메이션은 한 번만", "is-opening" in h)
     check("열린 시트에 일정 카드", "1월 10일 서울대입구 4:4" in h and 'data-act="round-open" data-id="r-1"' in h)
-    check("기계는 아이스크림이 나온 상태로 남는다", js(c, "UI.view.gelatoTurned") is True and "gelato-mach turned" in h,
-          h[h.find("gelato-mach"):][:80])
+    c.eval("__timers.length && __timers[__timers.length - 1].fn()")
+    drain(c)
+    check("ended 뒤 안전망 타이머가 다시 불러도 시트는 한 번만",
+          js(c, "UI.view.gelatoOpen") is True
+          and html_of(c).count("sheet-back is-open") == 1)
+    check("기계는 아이스크림이 나온 상태로 남는다", js(c, "UI.view.gelatoTurned") is True
+          and "gelato-mach turned" in html_of(c), html_of(c)[html_of(c).find("gelato-mach"):][:80])
+    h = html_of(c)
+    check("끝난 뒤에는 마지막 프레임 그림으로 남는다", "gm-still" in h and 'gelato-done.webp' in h
+          and '<video class="gm-video"' not in h, h[h.find("gm-scene"):][:200])
     c.eval("setTimeout = function(fn){ return 0; };")
 
     print("\n[현재 일정 시트 — X · 배경 닫기 · 다시 열기]")
