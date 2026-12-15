@@ -128,6 +128,38 @@ def main():
           c.eval("Core.entryPhase(ROUND, new Date(2027,0,1,9,0))") == "live")
     c.eval("ROUND.status = 'open'")
 
+    print("\n[종료 시각 — 시간 지난 회차 자동 종료]")
+    check("종료 시각 = 21:00", c.eval("Core.util.hm(Core.endAt(ROUND))") == "21:00",
+          c.eval("Core.util.hm(Core.endAt(ROUND))"))
+    check("종료 1분 전은 아직 안 끝남", c.eval("Core.hasEnded(ROUND, new Date(2027,0,10,20,59))") is False)
+    check("정확히 종료 시각부터 끝남", c.eval("Core.hasEnded(ROUND, new Date(2027,0,10,21,0))") is True)
+    check("종료 뒤에는 끝남", c.eval("Core.hasEnded(ROUND, new Date(2027,0,11,9,0))") is True)
+    check("자동 종료 판별", c.eval("Core.autoClosed(ROUND, new Date(2027,0,11,9,0))") is True)
+    check("종료 전에는 자동 종료 아님", c.eval("Core.autoClosed(ROUND, new Date(2027,0,10,12,0))") is False)
+    check("자동 종료된 회차는 closed 로 취급", c.eval("Core.isClosedNow(ROUND, new Date(2027,0,11,9,0))") is True)
+    check("안 끝난 회차는 closed 아님", c.eval("Core.isClosedNow(ROUND, new Date(2027,0,10,12,0))") is False)
+    check("자동 종료 상태 이름",
+          c.eval("Core.statusLabel(ROUND, new Date(2027,0,11,9,0))") == "회차종료 (자동)")
+    check("모집중 회차 상태 이름",
+          c.eval("Core.statusLabel(ROUND, new Date(2027,0,10,12,0))") == "모집중")
+    c.eval("var RC = JSON.parse(JSON.stringify(ROUND)); RC.status = 'closed';")
+    check("DB closed 는 종료로 취급", c.eval("Core.isClosedNow(RC, new Date(2027,0,10,12,0))") is True)
+    check("DB closed 는 자동 종료가 아니다", c.eval("Core.autoClosed(RC, new Date(2027,0,10,12,0))") is False)
+    c.eval("var RNO = JSON.parse(JSON.stringify(ROUND)); RNO.endTime = '';")
+    check("종료 시간이 비면 시작 +2시간", c.eval("Core.util.hm(Core.endAt(RNO))") == "21:00",
+          c.eval("Core.util.hm(Core.endAt(RNO))"))
+    c.eval("var RNO2 = JSON.parse(JSON.stringify(ROUND)); RNO2.endTime = null;")
+    check("종료 시간 null 도 시작 +2시간", c.eval("Core.util.hm(Core.endAt(RNO2))") == "21:00")
+    check("이상한 종료 시간도 시작 +2시간",
+          c.eval("Core.util.hm(Core.endAt(Object.assign({}, ROUND, {endTime:'??'})))") == "21:00")
+    c.eval("var RMW = JSON.parse(JSON.stringify(ROUND)); RMW.time = '23:00'; RMW.endTime = '01:00';")
+    check("자정을 넘기면 다음 날 01:00 종료", c.eval("Core.util.hm(Core.endAt(RMW))") == "01:00",
+          c.eval("Core.util.hm(Core.endAt(RMW))"))
+    check("자정 넘김 — 00:30 은 아직 진행중", c.eval("Core.hasEnded(RMW, new Date(2027,0,11,0,30))") is False)
+    check("자정 넘김 — 01:00 에 종료", c.eval("Core.hasEnded(RMW, new Date(2027,0,11,1,0))") is True)
+    check("날짜가 없는 회차는 종료 판단 없음", c.eval("Core.hasEnded({date:''}, new Date(2027,0,11))") is False)
+    check("회차가 없으면 닫힌 것으로 본다", c.eval("Core.isClosedNow(null)") is True)
+
     print("\n[자리 · 배치]")
     seats = js(c, "Core.seatsOf(APPS, 'r-1')")
     check("확정 자리 M4/F4", seats == {"M": 4, "F": 4}, seats)
@@ -284,6 +316,16 @@ def main():
     check("인증 없으면 거부", js(c, "Core.validateApplication(Object.assign({}, FULLROW, {phoneVerified:false}), ROUND)")["field"] == "phoneVerified")
     check("사진 없으면 거부", js(c, "Core.validateApplication(Object.assign({}, FULLROW, {photos:{}}), ROUND)")["field"] == "photos")
     check("회차 출생연도 불일치 거부", js(c, "Core.validateApplication(Object.assign({}, FULLROW, {birthYear:2003}), R90)")["field"] == "roundId")
+    c.eval("var RPAST = JSON.parse(JSON.stringify(ROUND)); RPAST.date = '2026-12-14'; RPAST.time = '11:30'; RPAST.endTime = '13:30'; RPAST.status = 'voting';")
+    check("종료 시각이 지난 일정은 신청 마감",
+          js(c, "Core.validateApplication(FULLROW, RPAST)")["field"] == "roundId",
+          js(c, "Core.validateApplication(FULLROW, RPAST)"))
+    check("마감 안내 문구",
+          js(c, "Core.validateApplication(FULLROW, RPAST)")["reason"] == "마감된 일정이에요. 다른 일정을 골라 주세요")
+    check("STEP 3 도 지난 일정을 막음",
+          js(c, "Core.stepCheck(3, STEP, RPAST, [RPAST])")["ok"] is False)
+    c.eval("RPAST.date = '2099-12-14';")
+    check("미래 날짜면 다시 통과", js(c, "Core.validateApplication(FULLROW, RPAST)")["ok"] is True)
 
     print("\n[CSV]")
     csv = c.eval("Core.csvFor(ROUND, APPS)")

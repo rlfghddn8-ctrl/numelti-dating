@@ -21,11 +21,30 @@ def hero_js():
     return "var HERO_IMG = 'data:image/jpeg;base64," + b64 + "';"
 
 
+def gelato_images_js():
+    """아이스크림 머신의 빈 콘 그림과 마지막 프레임을 index.html 에 박는다.
+       외부 파일 요청이 줄어 첫 화면의 빈 콘이 네트워크를 기다리지 않고 바로 보인다."""
+    out = []
+    for var, name in (("GELATO_POSTER_IMG", "gelato-poster.webp"),
+                      ("GELATO_DONE_IMG", "gelato-done.webp")):
+        path = os.path.join(SRC, name)
+        if not os.path.exists(path):
+            path = os.path.join(ROOT, name)   # 정적 파일은 루트에 둔다
+        if not os.path.exists(path):
+            out.append("var %s = '';" % var)
+            continue
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        out.append("var %s = 'data:image/webp;base64,%s';" % (var, b64))
+    return "\n".join(out)
+
+
 def main():
     tpl = read("index.template.html")
     parts = {
         "/*__CSS__*/": read("style.css"),
         "/*__HERO__*/": hero_js(),
+        "/*__GELATO_IMAGES__*/": gelato_images_js(),
         "/*__QR__*/": read("qr.js"),
         "/*__API__*/": read("api.js"),
         "/*__SMS__*/": read("sms.js"),

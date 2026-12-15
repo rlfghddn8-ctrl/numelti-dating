@@ -264,11 +264,13 @@ def main():
 
     print("\n[소프트아이스크림 머신 — 본문에는 기계만, 일정은 시트에만]")
     h = html_of(c)
-    btn_i = h.find("유튜브 촬영 1:1 소개팅 무료 신청하기")
+    hero_i = h.find('<section class="hero">')
     gel_i = h.find('data-gelato="1"')
     how_i = h.find("이렇게 진행돼요")
-    check("본문에 소프트아이스크림 머신", btn_i > 0 and gel_i > 0, (btn_i, gel_i))
-    check("머신은 1:1 버튼 아래 · 진행 안내 위", btn_i < gel_i < how_i, (btn_i, gel_i, how_i))
+    check("본문에 소프트아이스크림 머신", hero_i >= 0 and gel_i > 0, (hero_i, gel_i))
+    check("머신은 히어로 아래 · 진행 안내 위", hero_i < gel_i < how_i, (hero_i, gel_i, how_i))
+    check("히어로의 1:1 신청 버튼은 없어짐", "유튜브 촬영 1:1 소개팅 무료 신청하기" not in h[:gel_i],
+          h[hero_i:gel_i][:300])
     check("본문에 일정 목록 섹션이 없다", "다가오는 일정" not in h and 'class="sec-title">현재 일정' not in h)
     check("시트는 기본으로 닫힘", "sheet-back" in h and "sheet-back is-open" not in h,
           h[h.find("sheet-back") - 60:][:220])
@@ -281,7 +283,9 @@ def main():
     check("머신은 클레이 영상 한 편으로 그린다",
           '<video class="gm-video" src="gelato-clay.mp4"' in h and 'playsinline' in h,
           h[h.find("gm-scene"):][:260])
-    check("로딩 중에도 빈 콘이 보이도록 첫 프레임 poster", 'poster="gelato-poster.webp"' in h)
+    check("빈 콘 그림은 HTML 에 인라인(즉시 표시)", 'gm-video gm-still gm-cover' in h
+          and 'data:image/webp;base64,' in h, h[h.find("gm-scene"):][:300])
+    check("콘 그림을 파일로 따로 받지 않는다", 'src="gelato-poster.webp"' not in h and 'poster="gelato-poster.webp"' not in h)
     check("소리 있는 재생을 위해 muted 속성으로 시작", ' preload="auto" muted' in h)
     check("레버 잡는 자리", 'gm-lever-hit' in h)
     check("손끝을 따라 내려가는 잡기 표시", 'gm-grab' in h and 'gm-grab-tip' in h)
@@ -307,6 +311,7 @@ def main():
       addEventListener: function (k, fn) { if (k === 'ended') globalThis.__onEnded = fn; }
     };
     globalThis.__gEl = __stub('g');
+    globalThis.__cover = { style: {} };
     __gEl.setAttribute('data-gelato', '1');
     __gEl.classList = { add: function (k) { __classes[k] = 1; },
                         remove: function (k) { delete __classes[k]; },
@@ -314,6 +319,7 @@ def main():
                         toggle: function () {} };
     __gEl.querySelector = function (sel) {
       if (sel === '.gm-video') return __vid;
+      if (sel === '.gm-cover') return __cover;
       if (sel === '.gm-grab') return __lever;
       return null;
     };
@@ -352,6 +358,7 @@ def main():
 
     tap()
     check("그냥 톡 누르면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
+    check("톡만 누르면 빈 콘 덮개는 그대로", c.eval("__cover.style.display || ''") == "", c.eval("__cover.style.display || ''"))
     check("톡 누르면 소리 있는 재생 없음", js(c, "__vid.muted") is True
           and js(c, "UI.view.gelatoTurned") is False)
     check("톡 누르면 아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
@@ -386,6 +393,8 @@ def main():
     check("그 순간 영상이 처음부터 소리와 함께 재생", js(c, "__vid.muted") is False
           and js(c, "__vid.currentTime") == 0 and js(c, "__vid.paused") is False,
           (js(c, "__vid.muted"), js(c, "__vid.currentTime")))
+    check("재생이 시작되면 빈 콘 덮개를 걷어 영상을 보여 준다",
+          c.eval("__cover.style.display || ''") == "none", c.eval("__cover.style.display || ''"))
     check("영상 재생은 한 번만", js(c, "__vid.plays") == before + 1, (before, js(c, "__vid.plays")))
     gup(0, TRIGGER + 4)
     check("그대로 뗀 뒤에도 한 번만 뽑힌다", js(c, "UI.view.gelatoSpinning") is True
@@ -419,7 +428,7 @@ def main():
     check("기계는 아이스크림이 나온 상태로 남는다", js(c, "UI.view.gelatoTurned") is True
           and "gelato-mach turned" in html_of(c), html_of(c)[html_of(c).find("gelato-mach"):][:80])
     h = html_of(c)
-    check("끝난 뒤에는 마지막 프레임 그림으로 남는다", "gm-still" in h and 'gelato-done.webp' in h
+    check("끝난 뒤에는 마지막 프레임 그림으로 남는다", "gm-still" in h and 'data:image/webp;base64,' in h
           and '<video class="gm-video"' not in h, h[h.find("gm-scene"):][:200])
     c.eval("setTimeout = function(fn){ return 0; };")
 
@@ -1142,8 +1151,16 @@ def main():
     check("진행중 회차는 대기 모달도 차단", js(c, "UI.view.wait") is None)
     c.eval("__mock.db.rounds[0].status='open'; __mock.db.rounds[0].date='2026-01-05';")
     run(c, "reload")
-    card1 = card_html(c, "r-1")
-    check("지난 회차엔 대기 버튼 없음", "대기 신청하기" not in card1 and "이 일정 신청하기" in card1, card1[-300:])
+    check("종료된 회차는 현재 일정에서 빠진다", card_html(c, "r-1") == "" and "1월 10일 서울대입구 4:4" not in html_of(c),
+          card_html(c, "r-1")[:200])
+    c.eval("(function(){var d=new Date(); var m=('0'+(d.getMonth()+1)).slice(-2); var day=('0'+d.getDate()).slice(-2);"
+           " __mock.db.rounds[0].date=d.getFullYear()+'-'+m+'-'+day; __mock.db.rounds[0].time='00:00';"
+           " __mock.db.rounds[0].end_time='23:59';})()")
+    run(c, "reload")
+    check("오늘 시작했지만 아직 안 끝난 회차는 남는다", "1월 10일 서울대입구 4:4" in card_html(c, "r-1"),
+          card_html(c, "r-1")[:200])
+    check("시작이 지난 회차엔 대기 버튼 없음", "대기 신청하기" not in card_html(c, "r-1"), card_html(c, "r-1")[-300:])
+    c.eval("__mock.db.rounds[0].time='19:00'; __mock.db.rounds[0].end_time='21:00';")
     c.eval("__mock.db.rounds[0].date='2027-01-10';")
     run(c, "reload")
     check("다시 다가오는 회차 → 대기 버튼", "대기 신청하기" in card_html(c, "r-1"))
@@ -1285,6 +1302,53 @@ def main():
     check("미확정 신청자 — 신청 확인 내역", "신청 확인 내역" in h, h[:300])
     check("미확정 신청자 화면에 계좌 없음", "국민은행" not in h and "250537" not in h, h[:500])
     check("미확정 신청자는 선발 결과 대기", "선발 결과 대기" in h, h[:700])
+
+    print("\n[시간 지난 회차 — 종료 시점에 맞춰 자동으로 닫힘]")
+    c.eval("UI.view.entry = null; UI.view.submitted = null; sessionStorage.clear(); location.search=''; location.hash='';"
+           " UI.go('intro');")
+    c.eval("__mock.addRound({id:'r-past', title:'12월 14일 철판아이스크림소개팅', date:'2026-12-14',"
+           " time:'11:30', end_time:'13:30', status:'voting', join_code:'NM1214'});")
+    c.eval("__mock.clearCalls();")
+    run(c, "reload")
+    run(c, "schedule-open")
+    h = html_of(c)
+    check("종료 시각이 지난 '진행중' 회차는 현재 일정에서 빠진다",
+          "철판아이스크림" not in h and "1월 10일 서울대입구 4:4" in h, h[h.find("sheet-body"):][:300])
+    check("앞으로의 회차는 그대로 남는다", 'data-act="round-open" data-id="r-1"' in h)
+    run(c, "schedule-close")
+    check("지나간 회차를 DB 에 되쓰지 않는다(PATCH 없음)",
+          len([x for x in js(c, "__mock.calls") if x["method"] == "PATCH" and "rounds" in x["url"]]) == 0)
+    c.eval("UI.view.applyNoticeAck = true; UI.view.tab = '44'; UI.view.applyStep = 3;"
+           " UI.view.apply.roundId = ''; UI.view.apply.birthYear = '1997'; UI.go('apply'); UI.render();")
+    h = html_of(c)
+    check("신청서 STEP 3 회차 목록에서도 빠진다",
+          "철판아이스크림" not in h and "1월 10일 서울대입구 4:4" in h, h[:400])
+    run(c, "round-pick", **{"data-id": "r-past"})
+    check("마감된 회차를 직접 골라도 모달이 열리지 않는다", js(c, "UI.view.modal") is None)
+    check("마감 안내 토스트", "마감된 일정" in js(c, "UI.view.toast"), js(c, "UI.view.toast"))
+    c.eval("UI.view.apply.roundId = 'r-past'; UI.render();")
+    run(c, "apply-next")
+    check("마감된 회차로는 3단계를 넘지 못한다",
+          js(c, "UI.view.applyStep") == 3 and "마감된 일정" in html_of(c), js(c, "UI.view.applyStep"))
+    c.eval("UI.view.apply.roundId = ''; UI.view.applyStep = 1;")
+    run(c, "mode", **{"data-mode": "vote"})
+    h = html_of(c)
+    check("현장 입장 화면에는 남는다(결과·연락처 확인용)", 'value="r-past"' in h, h[:400])
+    check("입장 목록에서도 '회차종료 (자동)'으로 보인다", "회차종료 (자동)" in h, h[:600])
+    c.eval("sessionStorage.clear(); location.search='?mode=admin'; location.hash='';"
+           " UI.view.adminEmail='owner@numelti.com'; UI.view.adminPw='numelti-pw-1234';")
+    run(c, "admin-login")
+    check("운영자 회차 목록에는 지난 회차가 남는다", "철판아이스크림" in html_of(c), html_of(c)[:400])
+    check("목록에서 '(지남)'으로 구분", "(지남)" in html_of(c))
+    run(c, "admin-round", **{"data-id": "r-past"})
+    h = html_of(c)
+    check("운영자 화면에 '회차종료 (자동)'", "회차종료 (자동)" in h, h[:600])
+    check("자동 종료 안내 문구", "자동으로 종료된 회차" in h, h[:800])
+    check("입장 제어줄도 종료 시각을 짚어 준다", "종료 시각 지남" in h, h[:800])
+    run(c, "admin-logout")
+    c.eval("location.search=''; location.hash=''; __mock.db.rounds = __mock.db.rounds.filter(function(r){return r.id!=='r-past';});"
+           " UI.go('intro');")
+    run(c, "reload")
 
     print("\n[원본 파일에 남은 흔적 검사]")
     raw = open(HTML, encoding="utf-8").read()

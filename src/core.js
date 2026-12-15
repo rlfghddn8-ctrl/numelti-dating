@@ -91,6 +91,49 @@ var Core = (function () {
     if (!s) return null;
     return new Date(s.getTime() - ENTRY_OPEN_MIN * 60000);
   }
+  /* ---------- 회차 종료 시각 ----------
+     회차는 날짜 + 종료 시간(endTime)이 지나면 끝난 것으로 본다.
+     · 종료 시간이 비었거나 형식이 틀리면 기본 진행 시간(2시간) 뒤로 본다.
+     · 종료가 시작보다 이르면 자정을 넘긴 회차(23:00~01:00)로 보고 다음 날로 계산한다.
+     종료 시각이 지난 회차는 DB status 가 closed 가 아니어도 화면에서는 종료된 회차로 다룬다. */
+  var DEFAULT_ROUND_MIN = 120;
+  function endAt(round) {
+    var s = startAt(round);
+    if (!s) return null;
+    var raw = String(round.endTime == null ? '' : round.endTime);
+    var m = /^(\d{1,2}):(\d{2})/.exec(raw);
+    if (!m) return new Date(s.getTime() + DEFAULT_ROUND_MIN * 60000);
+    var hh = Number(m[1]), mm = Number(m[2]);
+    if (hh > 23 || mm > 59) return new Date(s.getTime() + DEFAULT_ROUND_MIN * 60000);
+    var e = new Date(s.getFullYear(), s.getMonth(), s.getDate(), hh, mm, 0, 0);
+    if (e.getTime() <= s.getTime()) e = new Date(e.getTime() + 24 * 60 * 60000);
+    return e;
+  }
+  /* 종료 시각이 지났는가 (정확히 종료 시각부터 지난 것으로 본다) */
+  function hasEnded(round, now) {
+    var e = endAt(round);
+    if (!e) return false;
+    var t = now instanceof Date ? now.getTime() : (now ? new Date(now).getTime() : Date.now());
+    if (isNaN(t)) t = Date.now();
+    return t >= e.getTime();
+  }
+  /* 화면에서 종료된 회차로 다뤄야 하는가 — DB status 가 closed 이거나 종료 시각이 지났을 때 */
+  function isClosedNow(round, now) {
+    if (!round) return true;
+    if (round.status === 'closed') return true;
+    return hasEnded(round, now);
+  }
+  /* 자동으로 닫힌 회차 — DB 는 아직 closed 가 아닌데 종료 시각만 지난 경우 */
+  function autoClosed(round, now) {
+    return !!round && round.status !== 'closed' && hasEnded(round, now);
+  }
+  /* 화면에 보여 줄 상태 이름 (지난 회차는 '회차종료 (자동)') */
+  function statusLabel(round, now) {
+    if (!round) return '';
+    if (autoClosed(round, now)) return '회차종료 (자동)';
+    return STATUS_LABEL[round.status] || round.status;
+  }
+
   /* 'preview' = 본 행사 전(신청 확인 내역) · 'live' = 본 행사 입장 */
   function entryPhase(round, now) {
     if (!round) return 'live';
@@ -437,6 +480,8 @@ var Core = (function () {
   /* ---------- 신청 검증 ---------- */
   function validateApplication(data, round) {
     if (!round) return { ok: false, reason: '신청할 회차를 선택해 주세요', field: 'roundId' };
+    /* 종료 시각이 지난 일정은 목록에서 빠지지만, 열어 둔 화면에서 제출을 누르는 경우도 막는다 */
+    if (isClosedNow(round)) return { ok: false, reason: '마감된 일정이에요. 다른 일정을 골라 주세요', field: 'roundId' };
     var name = String(data.name || '').trim();
     var phone = String(data.phone || '').trim();
     if (!name) return { ok: false, reason: '이름을 입력해 주세요', field: 'name' };
@@ -576,6 +621,7 @@ var Core = (function () {
       var hit = null;
       for (var i = 0; i < list.length; i++) if (list[i].id === data.roundId) hit = list[i];
       if (!hit) return { ok: false, reason: '선택한 일정을 찾을 수 없어요', field: 'roundId' };
+      if (isClosedNow(hit)) return { ok: false, reason: '마감된 일정이에요. 다른 일정을 골라 주세요', field: 'roundId' };
       var fit = roundAcceptsBirthYear(hit, data.birthYear);
       if (!fit.ok) return { ok: false, reason: fit.reason, field: 'roundId' };
       return { ok: true };
@@ -630,7 +676,9 @@ var Core = (function () {
     MBTI_TYPES: MBTI_TYPES,
     AGE_MIN: AGE_MIN, AGE_MAX: AGE_MAX,
     ENTRY_OPEN_MIN: ENTRY_OPEN_MIN,
+    DEFAULT_ROUND_MIN: DEFAULT_ROUND_MIN,
     startAt: startAt, entryOpensAt: entryOpensAt, entryPhase: entryPhase,
+    endAt: endAt, hasEnded: hasEnded, isClosedNow: isClosedNow, autoClosed: autoClosed, statusLabel: statusLabel,
     appsFor: appsFor, assignedFor: assignedFor, slotApp: slotApp, nextFreeSlot: nextFreeSlot, seatsOf: seatsOf,
     CAP_44: CAP_44, seatsPerGender: seatsPerGender, capOf: capOf, confirmedCount: confirmedCount,
     seatsLeftOf: seatsLeftOf, roundIsFull: roundIsFull, hasStarted: hasStarted, waitMode: waitMode,

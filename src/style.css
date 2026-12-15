@@ -217,6 +217,9 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
   box-shadow: 0 6px 18px rgba(146, 100, 56, .13), 0 0 0 1px rgba(232, 223, 211, .85);
   pointer-events: none; -webkit-user-select: none; user-select: none;
 }
+/* 첫 화면의 빈 콘 덮개 — 인라인 그림이라 페이지가 열자마자 그려지고,
+   영상 재생이 시작되면 자바스크립트가 걷어 낸다. */
+.gm-cover { z-index: 2; }
 /* 레버를 잡는 자리 — 영상 속 주황 레버(가로 46~57% · 세로 8~33%) 위에 얹는다.
    드래그하는 동안 이 표시가 손끝을 따라 내려가 '당기고 있다'가 손에 보이게 한다. */
 .gm-grab {

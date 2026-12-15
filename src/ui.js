@@ -154,12 +154,20 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
 
   function statusPill(round) {
-    return '<span class="pill ' + esc(round.status) + '">' + esc(Core.STATUS_LABEL[round.status] || round.status) + '</span>';
+    var st = Core.isClosedNow(round) ? 'closed' : round.status;
+    return '<span class="pill ' + esc(st) + '">' + esc(Core.statusLabel(round)) + '</span>';
   }
   function lockLabel(round) {
     if (round.status === 'closed') return '회차 종료';
     if (round.entryLock === 'locked') return '일시 잠금';
-    return '입장 허용';
+    return Core.autoClosed(round) ? '입장 허용 (종료 시각 지남)' : '입장 허용';
+  }
+  /* 현장 입장 기본 회차 — 아직 끝나지 않은 가장 가까운 회차, 없으면 가장 최근 회차 */
+  function entryDefaultRound(rounds) {
+    var list = rounds || [];
+    var live = list.filter(function (r) { return !Core.isClosedNow(r); });
+    if (live.length) return live[0];
+    return list.length ? list[list.length - 1] : null;
   }
 
   /* ---------- 라우팅 ----------
@@ -408,7 +416,6 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       chip('🧾', '참가비 30,000원') +
       chip('⏱', '2시간') +
       '</div>' +
-      '<div class="mt16"><button type="button" class="btn ghost" data-act="intro-apply" data-id="__11__">🎬 유튜브 촬영 1:1 소개팅 무료 신청하기</button></div>' +
       '</section>';
   }
   function chip(icon, text) {
@@ -421,8 +428,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
      처음부터 재생되고, 영상이 끝나면(약 3.03초) 일정 목록이 팝업 시트로 열린다.
      일정은 본문이 아니라 시트 안에만 산다.
      · 영상은 build.py 가 인라인하지 않고 정적 파일(gelato-clay.mp4, 172KB)로 서빙한다.
-     · 첫 프레임을 poster(gelato-poster.webp)로 깔아 두어 로딩 중에도 빈 콘이 보인다.
-     · 영상이 끝난 뒤에는 마지막 프레임(gelato-done.webp)을 그대로 세워 둔다.
+     · 첫 화면의 빈 콘 그림(gelato-poster.webp)과 마지막 프레임(gelato-done.webp)은
+       build.py 가 base64 로 index.html 에 박아 둔다 — 네트워크 요청 없이 즉시 보인다.
+     · 마지막 프레임(gelato-done.webp)은 영상이 끝난 뒤 그대로 세워 둔다.
      ============================================================ */
   var GELATO_DRAG_TRIGGER = 44;  /* 이만큼(px) 아래로 당기는 순간 발동 — 손을 떼기 전이라도 */
   var GELATO_DRAG_MAX = 56;      /* 레버 표시가 끝까지 내려가는 이동량 */
@@ -430,24 +438,39 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   var GELATO_VIDEO = 'gelato-clay.mp4';
   var GELATO_POSTER = 'gelato-poster.webp';
   var GELATO_DONE = 'gelato-done.webp';
+  /* build.py 가 인라인한 그림(없으면 파일 경로로 떨어진다) */
+  var GELATO_POSTER_SRC = (typeof GELATO_POSTER_IMG !== 'undefined' && GELATO_POSTER_IMG) ? GELATO_POSTER_IMG : GELATO_POSTER;
+  var GELATO_DONE_SRC = (typeof GELATO_DONE_IMG !== 'undefined' && GELATO_DONE_IMG) ? GELATO_DONE_IMG : GELATO_DONE;
   /* 영상 재생은 한 번만 — ended 와 안전망 타이머가 겹쳐도 시트는 한 번만 열린다 */
   var gspin = { timer: null, done: false };
 
   function gelatoVideoEl(node) {
     try { return (node && node.querySelector) ? node.querySelector('.gm-video') : null; } catch (e) { return null; }
   }
+  /* 빈 콘 덮개 — 영상 위에 얹혀 첫 화면을 네트워크 없이 즉시 그린다(재생이 시작되면 걷힌다) */
+  function gelatoCoverEl(node) {
+    try { return (node && node.querySelector) ? node.querySelector('.gm-cover') : null; } catch (e) { return null; }
+  }
+  function showGelatoCover(show) {
+    var el = gelatoCoverEl(gelatoMachEl());
+    if (!el || !el.style) return;
+    el.style.display = show ? '' : 'none';
+  }
   function gelatoMachEl() {
     if (gdrag.el) return gdrag.el;
     try { return document.querySelector ? document.querySelector('.gelato-mach') : null; } catch (e) { return null; }
   }
-  /* 장면 = 영상(한 장) + 레버를 잡는 자리 + 손끝을 따라 내려가는 잡기 표시.
+  /* 장면 = 영상(한 장) + 빈 콘 덮개 + 레버를 잡는 자리 + 손끝을 따라 내려가는 잡기 표시.
+     영상을 먼저 두고 그 위에 덮개를 얹는다 — 첫 화면은 인라인 그림이 바로 그리고,
+     레버를 당겨 재생이 시작되면 덮개를 걷어 영상이 드러난다.
      한 번 뽑은 뒤에는 영상 대신 마지막 프레임 그림을 세워 둔다(스월이 튀지 않게). */
   function gelatoScene() {
     var film = view.gelatoTurned
-      ? '<img class="gm-video gm-still" src="' + GELATO_DONE + '" alt="" draggable="false">'
-      : '<video class="gm-video" src="' + GELATO_VIDEO + '" poster="' + GELATO_POSTER + '"' +
+      ? '<img class="gm-video gm-still" src="' + GELATO_DONE_SRC + '" alt="" draggable="false">'
+      : '<video class="gm-video" src="' + GELATO_VIDEO + '" poster="' + GELATO_POSTER_SRC + '"' +
         ' playsinline webkit-playsinline preload="auto" muted disablepictureinpicture' +
-        ' disableremoteplayback aria-hidden="true"></video>';
+        ' disableremoteplayback aria-hidden="true"></video>' +
+        '<img class="gm-video gm-still gm-cover" src="' + GELATO_POSTER_SRC + '" alt="" draggable="false">';
     return '<span class="gm-scene">' + film +
       '<span class="gm-grab" aria-hidden="true"><span class="gm-grab-ring"></span>' +
       '<span class="gm-grab-tip">↓</span></span>' +
@@ -476,7 +499,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function scheduleBody() {
     if (!view.ready && view.loading) return loadingCard('일정을 불러오는 중…');
     if (view.loadError) return errorCard(view.loadError);
-    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type !== '11'; });
+    var rounds = view.rounds.filter(function (r) { return !Core.isClosedNow(r) && r.type !== '11'; });
     var html = '<p class="sheet-lead">입금 확인된 자리만큼 실시간으로 줄어요. 정원이 다 차면 대기 신청을 받아요.</p>';
     if (!rounds.length) {
       html += '<div class="card mt16 center muted">지금은 모집 중인 일정이 없어요. 다음 회차를 기다려 주세요.</div>';
@@ -534,6 +557,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function playGelatoFilm() {
     var v = gelatoVideoEl(gelatoMachEl());
     if (!v || !v.play) return null;
+    /* 영상이 화면에 나올 자리 — 덮개를 걷어도 video 의 poster(같은 콘 그림)가 받쳐 준다 */
+    showGelatoCover(false);
     try { v.currentTime = 0; } catch (e) {}
     try { v.muted = false; } catch (e) {}
     try {
@@ -563,6 +588,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
   /* 톡 눌렀다 뗀 경우 — 미리 열어 둔 재생이 남지 않게 제자리로 돌린다 */
   function stopGelatoFilm() {
+    showGelatoCover(true);
     var v = gelatoVideoEl(gelatoMachEl());
     if (!v || !v.pause) return;
     try { v.pause(); v.currentTime = 0; } catch (e) {}
@@ -849,7 +875,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   /* ---------- STEP 3: 참가 가능한 날짜 ---------- */
   function step3Body(type) {
     var a = view.apply;
-    var rounds = view.rounds.filter(function (r) { return r.status !== 'closed' && r.type === type; });
+    var rounds = view.rounds.filter(function (r) { return !Core.isClosedNow(r) && r.type === type; });
     var html = stepHead(3, '참가 가능한 날짜를 선택해주세요',
       type === '11' ? '1:1 촬영은 회차별로 한 분씩 진행해요.' : '한 회차에 남자 4명 · 여자 4명이 모여 2시간 동안 진행해요.');
     if (!rounds.length) {
@@ -1134,7 +1160,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   function roundChips(rounds, activeId) {
     return '<div class="round-chips">' + rounds.map(function (r) {
       return '<button class="round-chip ' + (r.id === activeId ? 'on' : '') + '" data-act="admin-round" data-id="' + esc(r.id) + '">' +
-        '<span class="dot ' + esc(r.status) + '"></span>' + esc(r.title) + '</button>';
+        '<span class="dot ' + esc(Core.isClosedNow(r) ? 'closed' : r.status) + '"></span>' + esc(r.title) +
+        (Core.autoClosed(r) ? ' <span class="tiny muted">(지남)</span>' : '') + '</button>';
     }).join('') + '</div>';
   }
   function lockBar(round) {
@@ -1155,9 +1182,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<div class="tiny muted mt12">' +
       (isClosed
         ? '⛔ 이 회차의 공통 입장 QR이 만료됐어요. 접속하면 "종료된 회차입니다"로 차단됩니다.'
-        : (round.entryLock === 'locked'
-          ? '🔒 지금은 모든 입장이 잠겨 있어요. 참가자는 "잠시 입장이 멈춰 있어요" 화면을 봅니다.'
-          : '✅ 확정 명단(남1~4 · 여1~4)에 배정된 참가자만 공통 입장 QR로 들어올 수 있어요. 공통 QR 1개.')) +
+        : (Core.autoClosed(round)
+          ? '⏱ 종료 시각(' + esc(round.endTime || '') + ')이 지나 자동으로 닫힌 회차예요. "현재 일정"·신청서 목록에서는 빠지지만, 확정 참가자는 결과 확인을 위해 계속 입장할 수 있어요.'
+          : (round.entryLock === 'locked'
+            ? '🔒 지금은 모든 입장이 잠겨 있어요. 참가자는 "잠시 입장이 멈춰 있어요" 화면을 봅니다.'
+            : '✅ 확정 명단(남1~4 · 여1~4)에 배정된 참가자만 공통 입장 QR로 들어올 수 있어요. 공통 QR 1개.'))) +
       (round.strictRoster === false ? ' <b>명단 제한이 꺼져 있어 이 회차 신청자면 번호가 없어도 입장됩니다.</b>' : '') +
       '</div></div>';
   }
@@ -1189,7 +1218,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<p class="card-sub">' + (is11 ? '1:1 촬영 콘텐츠' : '4:4 소개팅') + ' · ' + esc(Core.util.dateLabel(round.date)) + ' ' + esc(round.time) +
       '~' + esc(round.endTime) + '</p>' +
       '<div class="mt16">' + phaseSegment(round) + '</div>' +
-      '<p class="tiny muted mt8">' + (round.status === 'voting'
+      '<p class="tiny muted mt8">' + (Core.autoClosed(round)
+        ? '⏱ 종료 시각(' + esc(round.endTime || '') + ')이 지나 자동으로 종료된 회차예요. "현재 일정"과 신청서 회차 목록에서 빠집니다. 확정 참가자의 입장·결과 확인은 그대로 열려 있어요.'
+        : round.status === 'voting'
         ? '지금 참가자 화면에서 마무리 선택을 제출할 수 있어요.'
         : round.status === 'revealed'
           ? '참가자 결과 화면이 열렸어요. 매칭 현황 탭에서 결과를 확인하세요.'
@@ -1637,8 +1668,10 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
 
   function entryLanding() {
+    /* 종료 시각이 지난 회차도 남긴다 — 참가자가 결과·연락처를 다시 확인할 수 있게 */
     var rounds = view.rounds.filter(function (r) { return r.status !== 'closed'; });
-    var selected = view.entryRoundId || (rounds[0] ? rounds[0].id : '');
+    var def = entryDefaultRound(rounds);
+    var selected = view.entryRoundId || (def ? def.id : '');
     view.entryRoundId = selected;
     return '<div class="page-head"><div class="kicker">현장 입장 · 투표 · 결과</div><h1>투표·매칭</h1>' +
       '<p>현장에 붙은 QR을 찍거나 아래에서 회차를 고르고<br>이름과 휴대폰 번호로 입장해 주세요.</p></div>' +
@@ -1651,7 +1684,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<label class="field"><span class="lbl">회차 <b>*</b></span><select data-field="entryRoundId">' +
       (rounds.length ? rounds.map(function (r) {
         return '<option value="' + esc(r.id) + '"' + (r.id === selected ? ' selected' : '') + '>' +
-          esc(r.title) + ' · ' + esc(Core.STATUS_LABEL[r.status] || r.status) + '</option>';
+          esc(r.title) + ' · ' + esc(Core.statusLabel(r)) + '</option>';
       }).join('') : '<option value="">진행 중인 회차가 없어요</option>') +
       '</select></label>' +
       '<div class="form-grid mt12">' +
@@ -2347,6 +2380,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       var id = el.getAttribute('data-id');
       var r = roundOf(id);
       if (!r) return;
+      if (Core.isClosedNow(r)) { toast('마감된 일정이에요. 다른 일정을 골라 주세요'); return; }
       var fit = Core.roundAcceptsBirthYear(r, view.apply.birthYear);
       if (!fit.ok) { toast(fit.reason); return; }
       view.modal = { kind: 'time', id: id };
@@ -2355,6 +2389,15 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     'time-confirm-cancel': function () { view.modal = null; render(); },
     'time-confirm-ok': function (el) {
       var id = el.getAttribute('data-id') || (view.modal && view.modal.id);
+      var picked = roundOf(id);
+      if (picked && Core.isClosedNow(picked)) {
+        view.modal = null;
+        view.apply.roundId = '';
+        view.applyError = '마감된 일정이에요. 다른 일정을 골라 주세요';
+        render();
+        toast('마감된 일정이에요');
+        return;
+      }
       view.modal = null;
       view.apply.roundId = id;
       view.apply.timeAck = true;
@@ -2745,7 +2788,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     /* ----- 참가자 ----- */
     'entry-common': async function () {
       if (view.busy === 'entry') return;
-      var rid = view.entryRoundId || (view.rounds[0] && view.rounds[0].id);
+      var def = entryDefaultRound(view.rounds);
+      var rid = view.entryRoundId || (def && def.id);
       if (!rid) { view.entryError = '회차를 선택해 주세요'; render(); return; }
       if (!String(view.entryName || '').trim()) { view.entryError = '이름을 입력해 주세요.'; render(); return; }
       if (Core.util.digits(view.entryPhone).length < 4) { view.entryError = '휴대폰 뒷 4자리를 입력해 주세요.'; render(); return; }

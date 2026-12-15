@@ -140,8 +140,18 @@ def main():
 
     print("실DB 응답:", len(rounds), "개 회차 / 좌석:", seats, "/ lookup:", lookup.get("reason") if isinstance(lookup, dict) else lookup)
     ok = True
-    if rounds:
-        r = rounds[0]
+    # 종료 시각이 지난 회차는 화면에서 자동으로 닫힌다 — 브라우저가 쓰는 규칙(Core)으로 갈라 본다
+    upcoming_ids = json.loads(c.eval(
+        "JSON.stringify(UI.view.rounds.filter(function(r){ return !Core.isClosedNow(r); })"
+        ".map(function(r){ return r.id; }))"))
+    past_ids = json.loads(c.eval(
+        "JSON.stringify(UI.view.rounds.filter(function(r){ return Core.isClosedNow(r); })"
+        ".map(function(r){ return r.id; }))"))
+    by_id = {r["id"]: r for r in (rounds or [])}
+    upcoming = [by_id[i] for i in upcoming_ids if i in by_id and by_id[i].get("type") != "11"]
+    print("  화면에 남은 회차:", len(upcoming), "개 / 종료된 회차:", len(past_ids), "개")
+    if upcoming:
+        r = upcoming[0]
         d = c.eval("Core.util.dateLabel(%s)" % json.dumps(r["date"]))
         expect_title = r.get("title") or (d + (" 1:1 촬영" if r["type"] == "11" else " 4:4 소개팅"))
         if expect_title not in app:
@@ -163,6 +173,14 @@ def main():
             print("  FAIL 빈 일정 안내")
         else:
             print("  ok   빈 일정 안내")
+    # 지나간 회차는 '현재 일정' 목록에 남지 않는다
+    leaked = [by_id[i]["title"] for i in past_ids
+              if i in by_id and by_id[i].get("type") != "11" and by_id[i].get("title") and by_id[i]["title"] in app]
+    if leaked:
+        ok = False
+        print("  FAIL 지난 회차가 현재 일정에 남아 있음:", leaked)
+    else:
+        print("  ok   지난 회차는 현재 일정에서 빠짐")
     if "운영자 로그인" in app or "ADMIN" in c.eval("document.getElementById('site-head').innerHTML"):
         ok = False
         print("  FAIL 일반 화면에 운영자 흔적")
@@ -175,11 +193,12 @@ def main():
         print("  FAIL 나이 보기 토글")
     else:
         print("  ok   나이 보기 토글")
-    c.eval("UI.view.ageOpen[" + json.dumps(rounds[0]["id"] if rounds else "x") + "] = true; UI.render();")
+    first = (upcoming[0]["id"] if upcoming else (rounds[0]["id"] if rounds else "x"))
+    c.eval("UI.view.ageOpen[" + json.dumps(first) + "] = true; UI.render();")
     panel = c.eval("document.getElementById('app').innerHTML")
     years = re.findall(r'<span class="age-yy">([^<]+)</span>', panel)
     if age_rpc_ok:
-        first_id = rounds[0]["id"] if rounds else ""
+        first_id = first
         expected = [s for s in (age_stats or []) if s.get("round_id") == first_id]
         print("  실DB 나이 집계:", len(age_stats or []), "개 묶음 / 이 회차", len(expected), "개")
         if expected and not years:
