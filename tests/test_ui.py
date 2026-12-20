@@ -286,7 +286,8 @@ def main():
     check("빈 콘 그림은 HTML 에 인라인(즉시 표시)", 'gm-video gm-still gm-cover' in h
           and 'data:image/webp;base64,' in h, h[h.find("gm-scene"):][:300])
     check("콘 그림을 파일로 따로 받지 않는다", 'src="gelato-poster.webp"' not in h and 'poster="gelato-poster.webp"' not in h)
-    check("소리 있는 재생을 위해 muted 속성으로 시작", ' preload="auto" muted' in h)
+    check("영상은 muted·playsinline 속성으로 시작", ' preload="auto" muted' in h and 'playsinline' in h)
+    check("소리를 켜는 코드(muted = false)가 없다", "muted = false" not in h and "muted=false" not in h)
     check("레버 잡는 자리", 'gm-lever-hit' in h)
     check("손끝을 따라 내려가는 잡기 표시", 'gm-grab' in h and 'gm-grab-tip' in h)
     check("예전 조각 레이어는 사라졌다", not any(k in h for k in
@@ -308,7 +309,10 @@ def main():
         } };
       },
       pause: function () { this.paused = true; },
-      addEventListener: function (k, fn) { if (k === 'ended') globalThis.__onEnded = fn; }
+      addEventListener: function (k, fn) {
+        if (k === 'ended') globalThis.__onEnded = fn;
+        if (k === 'volumechange') globalThis.__onVolumeChange = fn;
+      }
     };
     globalThis.__gEl = __stub('g');
     globalThis.__cover = { style: {} };
@@ -359,7 +363,7 @@ def main():
     tap()
     check("그냥 톡 누르면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
     check("톡만 누르면 빈 콘 덮개는 그대로", c.eval("__cover.style.display || ''") == "", c.eval("__cover.style.display || ''"))
-    check("톡 누르면 소리 있는 재생 없음", js(c, "__vid.muted") is True
+    check("톡 누르면 재생 자체가 없다", js(c, "__vid.plays") == 0 and js(c, "__vid.muted") is True
           and js(c, "UI.view.gelatoTurned") is False)
     check("톡 누르면 아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
     click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
@@ -377,7 +381,7 @@ def main():
           "translateY(28" in grab_tf() and js(c, "UI.view.gelatoSpinning") is False, grab_tf())
     check("잡고 있는 동안 드래그 클래스", js(c, "!!__classes['is-dragging']") is True)
     check("임계 전에는 영상이 시작되지 않는다", js(c, "__vid.muted") is True
-          and js(c, "UI.view.gelatoSpinning") is False)
+          and js(c, "__vid.plays") == 0 and js(c, "UI.view.gelatoSpinning") is False)
     gup(0, 28)
     check("임계 전에 손을 떼면 표시가 원위치", grab_tf() == '', grab_tf())
     check("임계 전에 손을 떼면 드래그 클래스도 해제", js(c, "!!__classes['is-dragging']") is False)
@@ -390,9 +394,11 @@ def main():
     gmove(0, TRIGGER)
     check("임계 거리(%dpx)에 닿는 즉시 — 손을 떼기 전에 — 재생" % TRIGGER,
           js(c, "UI.view.gelatoSpinning") is True)
-    check("그 순간 영상이 처음부터 소리와 함께 재생", js(c, "__vid.muted") is False
+    check("그 순간 영상이 처음부터 무음으로 재생", js(c, "__vid.muted") is True
           and js(c, "__vid.currentTime") == 0 and js(c, "__vid.paused") is False,
           (js(c, "__vid.muted"), js(c, "__vid.currentTime")))
+    c.eval("__vid.muted = false; __onVolumeChange && __onVolumeChange();")
+    check("무음이 풀리려 하면 곧바로 muted = true 로 되돌린다", js(c, "__vid.muted") is True)
     check("재생이 시작되면 빈 콘 덮개를 걷어 영상을 보여 준다",
           c.eval("__cover.style.display || ''") == "none", c.eval("__cover.style.display || ''"))
     check("영상 재생은 한 번만", js(c, "__vid.plays") == before + 1, (before, js(c, "__vid.plays")))
@@ -406,10 +412,10 @@ def main():
           and "sheet-back is-open" not in html_of(c))
     check("안전망 타이머는 영상 길이보다 뒤에 걸린다", js(c, "__timers[0].ms") >= 3100, js(c, "__timers[0].ms"))
 
-    # 소리 있는 재생을 브라우저가 막은 경우 — 음소거로라도 재생을 이어 간다
+    # 재생이 브라우저에 막힌 경우 — 무음을 다시 보장하고 한 번 더 재생을 시도한다
     plays = js(c, "__vid.plays")
     c.eval("__thenFail()")
-    check("재생이 막히면 음소거로 폴백해 영상은 계속 나온다", js(c, "__vid.muted") is True
+    check("재생이 막히면 muted 를 보장하고 다시 시도해 영상은 계속 나온다", js(c, "__vid.muted") is True
           and js(c, "__vid.plays") == plays + 1 and js(c, "__vid.paused") is False,
           (js(c, "__vid.muted"), js(c, "__vid.plays")))
 

@@ -206,7 +206,7 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
 .rc-btn:hover { background: var(--brown-deep); }
 
 /* ---------- 소프트아이스크림 머신 → '현재 일정' 시트 ----------
-   승인된 클레이 3D 영상 한 편(720x720 · 3.03초 · 소리 포함)을 정사각 프레임에 그대로 올린다.
+   승인된 클레이 3D 영상 한 편(720x720 · 3.03초 · 무음으로 재생)을 정사각 프레임에 그대로 올린다.
    영상 배경(#F8F4E5)이 카드 배경과 거의 같아, 둥근 모서리와 은은한 그림자만으로
    카드 안에 자연스럽게 앉는다. 영상 첫 프레임은 poster 로 깔아 두어 로딩 중에도 빈 콘이 보인다. */
 .gelato-sec { margin-top: 30px; }
@@ -3275,8 +3275,11 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   /* ============================================================
      소프트아이스크림 머신 → '현재 일정' 시트
      승인된 클레이 3D 영상(numelti-dating-3d/soft-clay-square-1.mp4)을 그대로 쓴다.
-     레버를 아래로 44px 넘게 당기는 순간 — 손을 떼기 전이라도 — 영상이 소리와 함께
-     처음부터 재생되고, 영상이 끝나면(약 3.03초) 일정 목록이 팝업 시트로 열린다.
+     영상은 늘 무음(muted)으로만 재생한다 — 아이폰에서 소리 있는 영상이 시작되면
+     다른 앱의 배경 음악이 멈추기 때문이다. <video> 는 muted·playsinline 속성으로
+     시작하고, JS 에서 소리를 켜는 코드는 두지 않는다.
+     레버를 아래로 44px 넘게 당기는 순간 — 손을 떼기 전이라도 — 영상이 처음부터
+     재생되고, 영상이 끝나면(약 3.03초) 일정 목록이 팝업 시트로 열린다.
      일정은 본문이 아니라 시트 안에만 산다.
      · 영상은 build.py 가 인라인하지 않고 정적 파일(gelato-clay.mp4, 172KB)로 서빙한다.
      · 첫 화면의 빈 콘 그림(gelato-poster.webp)과 마지막 프레임(gelato-done.webp)은
@@ -3316,6 +3319,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
      레버를 당겨 재생이 시작되면 덮개를 걷어 영상이 드러난다.
      한 번 뽑은 뒤에는 영상 대신 마지막 프레임 그림을 세워 둔다(스월이 튀지 않게). */
   function gelatoScene() {
+    /* 영상은 항상 muted · playsinline — 소리가 나지 않아야 아이폰 배경 음악을 끊지 않는다 */
     var film = view.gelatoTurned
       ? '<img class="gm-video gm-still" src="' + GELATO_DONE_SRC + '" alt="" draggable="false">'
       : '<video class="gm-video" src="' + GELATO_VIDEO + '" poster="' + GELATO_POSTER_SRC + '"' +
@@ -3375,10 +3379,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</div></div>';
   }
 
-  /* 레버 당김: 영상이 소리와 함께 처음부터 재생되고, 다 나오면 시트가 열린다.
-     모바일(아이폰 사파리)은 '사용자 제스처 안에서' 재생을 시작해야 소리가 살아나므로
+  /* 레버 당김: 영상이 늘 무음으로 처음부터 재생되고, 다 나오면 시트가 열린다.
      여기서는 렌더를 하지 않고 이미 잡혀 있는 <video> 노드를 그대로 재생한다 —
-     render() 를 부르면 노드가 새로 만들어져 제스처로 열어 둔 재생 권한과 재생 위치가 날아간다. */
+     render() 를 부르면 노드가 새로 만들어져 재생 위치가 날아간다. */
   function turnGelato() {
     if (view.gelatoOpen) return;
     if (view.gelatoTurned) { openSchedule(); return; }   /* 이미 한 번 뽑은 기계는 바로 열기 */
@@ -3403,15 +3406,23 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       if (hint) hint.innerHTML = gelatoHint();
     } catch (e) {}
   }
-  /* 소리 있는 재생 — 제스처 콜스택 안에서 그대로 부른다.
-     브라우저가 막으면(자동재생 정책) 음소거로라도 재생해 영상이 멈춰 보이지 않게 한다. */
+  /* 무음 재생 — 영상은 어떤 경우에도 소리가 나지 않는다.
+     재생 직전에 muted = true 를 보장하고, 무음이 풀리려 하면(volumechange) 곧바로 되돌린다.
+     브라우저가 재생을 막으면 한 번 더 무음으로 재생을 시도해 영상이 멈춰 보이지 않게 한다. */
   function playGelatoFilm() {
     var v = gelatoVideoEl(gelatoMachEl());
     if (!v || !v.play) return null;
     /* 영상이 화면에 나올 자리 — 덮개를 걷어도 video 의 poster(같은 콘 그림)가 받쳐 준다 */
     showGelatoCover(false);
     try { v.currentTime = 0; } catch (e) {}
-    try { v.muted = false; } catch (e) {}
+    try { v.muted = true; } catch (e) {}
+    try { v.defaultMuted = true; } catch (e) {}
+    try {
+      if (v.addEventListener && !v.__gmMuteGuard) {
+        v.__gmMuteGuard = true;
+        v.addEventListener('volumechange', function () { try { if (!v.muted) v.muted = true; } catch (e) {} });
+      }
+    } catch (e) {}
     try {
       var p = v.play();
       if (p && typeof p.then === 'function') {
@@ -3424,20 +3435,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
     return v;
   }
-  /* 아이폰 사파리 대비: 누르는 순간(제스처가 살아 있는 동안) 무음으로 한 번 play() 를 불러 두면
-     그 뒤 소리 있는 재생이 허용된다. 같은 틱에 멈추므로 화면에는 아무 변화도 없다. */
-  function primeGelatoFilm() {
-    var v = gelatoVideoEl(gelatoMachEl());
-    if (!v || !v.play) return;
-    try {
-      v.muted = true;
-      var p = v.play();
-      v.pause();
-      v.currentTime = 0;
-      if (p && typeof p.then === 'function') p.then(null, function () {});
-    } catch (e) {}
-  }
-  /* 톡 눌렀다 뗀 경우 — 미리 열어 둔 재생이 남지 않게 제자리로 돌린다 */
+  /* 임계 전에 손을 뗐을 때 — 영상을 제자리로 돌린다 */
   function stopGelatoFilm() {
     showGelatoCover(true);
     var v = gelatoVideoEl(gelatoMachEl());
@@ -6013,7 +6011,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   /* ---------- 소프트아이스크림 머신 제스처 — 레버 당기기 ----------
      포인터 이벤트로 터치와 마우스를 함께 받는다(아이폰 사파리 포함).
      레버 자리(touch-action:none)에서 아래로 끌면 잡기 표시가 손끝을 따라 내려가고,
-     임계 거리(44px)에 닿는 순간 — 손을 떼기 전이라도 — 영상이 소리와 함께 시작된다.
+     임계 거리(44px)에 닿는 순간 — 손을 떼기 전이라도 — 영상이 무음으로 시작된다.
      임계 전에 손을 떼면 발동하지 않고 표시만 0px 로 부드럽게 돌아간다.
      톡 누르기만 해서는 나오지 않는다(안내 문구만 살짝 강조).
      한 번 뽑은 기계(.turned)는 누르거나 당기면 곧바로 '현재 일정' 시트를 다시 연다. */
@@ -6049,7 +6047,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
     if (gb && gb.style) gb.style.transform = '';   /* 임계 전에 놓으면 표시가 원위치로 */
     markGelato(null, 'is-dragging');
-    /* 임계 전에 놓았으면 미리 열어 둔 영상 재생도 되돌린다 */
+    /* 임계 전에 놓았으면 영상을 제자리로 되돌린다 */
     if (!fired && !view.gelatoSpinning) stopGelatoFilm();
   }
   function onGelatoDown(e) {
@@ -6064,7 +6062,6 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     gdrag.x = Number(e.clientX || 0); gdrag.y = Number(e.clientY || 0);
     gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
     markGelato('is-dragging');
-    primeGelatoFilm();          /* 아이폰: 누르는 순간 무음 재생을 열어 둔다 */
   }
   function onGelatoMove(e) {
     if (!gdrag.on || !e) return;

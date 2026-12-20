@@ -165,7 +165,7 @@ build.py              ← src/ → index.html 재조립 (아이스크림 머신�
 tests/
   mock_supabase.js    ← 테스트용 Supabase 대역
   test_core.py        ← 규칙 테스트 (159개)
-  test_ui.py          ← 화면·흐름 종단 테스트 (437개 · SMS 인증·사진 업로드 포함)
+  test_ui.py          ← 화면·흐름 종단 테스트 (439개 · SMS 인증·사진 업로드 포함)
   test_qr.py          ← QR 생성·디코딩 테스트
   test_live.py        ← 실제 Supabase 응답으로 배포본을 렌더해 보는 확인(읽기 전용)
 ```
