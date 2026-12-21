@@ -45,7 +45,7 @@ body {
   min-height: 100vh;
 }
 body.has-bar { padding-top: 84px; }
-body.has-dock { padding-bottom: 122px; }
+body.has-dock { padding-bottom: calc(122px + env(safe-area-inset-bottom)); }
 h1, h2, h3, h4 { margin: 0; font-weight: 800; letter-spacing: -0.035em; line-height: 1.32; }
 p { margin: 0; }
 a { color: var(--brown); }
@@ -218,8 +218,13 @@ nav.tabs button:hover:not(.on) { color: var(--brown); }
   pointer-events: none; -webkit-user-select: none; user-select: none;
 }
 /* 첫 화면의 빈 콘 덮개 — 인라인 그림이라 페이지가 열자마자 그려지고,
-   영상 재생이 시작되면 자바스크립트가 걷어 낸다. */
+   영상 재생이 실제로 시작(playing)할 때 자바스크립트가 걷어 낸다. */
 .gm-cover { z-index: 2; }
+/* 재생 전의 video 는 숨겨 둔다 — 아이폰 사파리는 비재생 video 의 빈 레이어를 덮개 그림·
+   레버 표시 위에 덮어 그려 화면이 베이지색으로만 보인다(첫 프레임도 그리지 않는다).
+   재생이 시작되면 JS 가 .is-live 를 붙여 드러낸다. */
+video.gm-video { visibility: hidden; }
+video.gm-video.is-live { visibility: visible; }
 /* 레버를 잡는 자리 — 영상 속 주황 레버(가로 46~57% · 세로 8~33%) 위에 얹는다.
    드래그하는 동안 이 표시가 손끝을 따라 내려가 '당기고 있다'가 손에 보이게 한다. */
 .gm-grab {
@@ -452,7 +457,15 @@ body.sheet-open { overflow: hidden; }
 .cta-dock {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
   padding: 8px 16px calc(12px + env(safe-area-inset-bottom));
-  background: linear-gradient(180deg, rgba(250, 247, 242, 0), var(--bg) 46%);
+  background: var(--bg);
+  pointer-events: none;
+}
+/* 위쪽으로만 부드럽게 페이드 — 안내 문구(.cap)가 놓이는 자리부터는 불투명한 흰 바탕이다.
+   예전에는 그라데이션의 투명한 부분에 .cap 이 떠 있어서 그 뒤에 깔린 본문 문구
+   (예: 아이스크림 머신 안내 '레버를 아래로 당기면…')와 글자가 겹쳐 보였다. */
+.cta-dock::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 22px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0), var(--bg));
   pointer-events: none;
 }
 .cta-dock .inner { max-width: 720px; margin: 0 auto; pointer-events: auto; }

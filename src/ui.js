@@ -434,6 +434,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
      · 첫 화면의 빈 콘 그림(gelato-poster.webp)과 마지막 프레임(gelato-done.webp)은
        build.py 가 base64 로 index.html 에 박아 둔다 — 네트워크 요청 없이 즉시 보인다.
      · 마지막 프레임(gelato-done.webp)은 영상이 끝난 뒤 그대로 세워 둔다.
+     · 아이폰 사파리는 비재생 <video> 의 첫 프레임을 그리지 않고(빈 베이지 박스),
+       그 video 레이어를 다른 요소들 위에 덮어 그린다 — 그래서 video 는 재생이 실제로
+       시작(playing)하기 전까지 CSS 로 숨겨 두고, 그동안 빈 콘 덮개 그림이 화면을 지킨다.
+       덮개는 playing 을 받은 뒤에만 걷는다(그 전에 걷으면 베이지 배경이 드러난다).
+     · 레버를 잡는 순간(pointerdown)에는 무음으로 한 번 재생을 걸어 두어(prewarm)
+       로드·디코딩을 미리 시작한다 — 무음이라 배경 음악은 끊기지 않는다.
      ============================================================ */
   var GELATO_DRAG_TRIGGER = 44;  /* 이만큼(px) 아래로 당기는 순간 발동 — 손을 떼기 전이라도 */
   var GELATO_DRAG_MAX = 56;      /* 레버 표시가 끝까지 내려가는 이동량 */
@@ -468,10 +474,13 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
      레버를 당겨 재생이 시작되면 덮개를 걷어 영상이 드러난다.
      한 번 뽑은 뒤에는 영상 대신 마지막 프레임 그림을 세워 둔다(스월이 튀지 않게). */
   function gelatoScene() {
-    /* 영상은 항상 muted · playsinline — 소리가 나지 않아야 아이폰 배경 음악을 끊지 않는다 */
+    /* 영상은 항상 muted · playsinline — 소리가 나지 않아야 아이폰 배경 음악을 끊지 않는다.
+       poster 속성은 두지 않는다 — 아이폰 사파리는 비재생 video 의 poster/첫 프레임을 그리지 않고
+       video 레이어로 덮개 그림을 가려 버리기 때문이다. 첫 화면은 인라인 덮개 그림(.gm-cover)이 맡고,
+       video 는 재생이 시작(playing)할 때 .is-live 로 드러난다. */
     var film = view.gelatoTurned
       ? '<img class="gm-video gm-still" src="' + GELATO_DONE_SRC + '" alt="" draggable="false">'
-      : '<video class="gm-video" src="' + GELATO_VIDEO + '" poster="' + GELATO_POSTER_SRC + '"' +
+      : '<video class="gm-video" src="' + GELATO_VIDEO + '"' +
         ' playsinline webkit-playsinline preload="auto" muted disablepictureinpicture' +
         ' disableremoteplayback aria-hidden="true"></video>' +
         '<img class="gm-video gm-still gm-cover" src="' + GELATO_POSTER_SRC + '" alt="" draggable="false">';
@@ -555,15 +564,9 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       if (hint) hint.innerHTML = gelatoHint();
     } catch (e) {}
   }
-  /* 무음 재생 — 영상은 어떤 경우에도 소리가 나지 않는다.
-     재생 직전에 muted = true 를 보장하고, 무음이 풀리려 하면(volumechange) 곧바로 되돌린다.
-     브라우저가 재생을 막으면 한 번 더 무음으로 재생을 시도해 영상이 멈춰 보이지 않게 한다. */
-  function playGelatoFilm() {
-    var v = gelatoVideoEl(gelatoMachEl());
-    if (!v || !v.play) return null;
-    /* 영상이 화면에 나올 자리 — 덮개를 걷어도 video 의 poster(같은 콘 그림)가 받쳐 준다 */
-    showGelatoCover(false);
-    try { v.currentTime = 0; } catch (e) {}
+  /* 무음 고정 — 어떤 경우에도 소리가 나지 않는다.
+     muted 를 보장하고, 무음이 풀리려 하면(volumechange) 곧바로 되돌린다(프리웜·재생 모두 공통). */
+  function guardGelatoMute(v) {
     try { v.muted = true; } catch (e) {}
     try { v.defaultMuted = true; } catch (e) {}
     try {
@@ -572,10 +575,58 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
         v.addEventListener('volumechange', function () { try { if (!v.muted) v.muted = true; } catch (e) {} });
       }
     } catch (e) {}
+  }
+  /* 아이폰 사파리 대비 프리웜 — 레버를 잡는 순간(제스처 콜스택 안) 무음으로 play() 를 한 번 걸어
+     영상의 로드·디코딩을 미리 시작해 둔 뒤, 같은 틱에 pause()·currentTime = 0 으로 제자리로 돌린다.
+     무음이므로 배경 음악은 끊기지 않는다. play() 프로미스의 거절(pause 로 인한 AbortError 포함)은 받아 삼킨다. */
+  function primeGelatoFilm() {
+    var v = gelatoVideoEl(gelatoMachEl());
+    if (!v || !v.play) return;
+    if (view.gelatoSpinning || view.gelatoTurned) return;
+    guardGelatoMute(v);
+    try {
+      var p = v.play();
+      if (p && typeof p.then === 'function') p.then(null, function () {});
+    } catch (e) {}
+    try { v.pause(); } catch (e) {}
+    try { v.currentTime = 0; } catch (e) {}
+  }
+  /* 영상이 실제로 그리기 시작했을 때(playing, 또는 재생이 진행 중인 timeupdate)만
+     영상을 드러내고 빈 콘 덮개를 걷는다 — 그 전에는 덮개 그림이 화면을 지킨다. */
+  function revealGelatoFilm(v) {
+    if (!v) v = gelatoVideoEl(gelatoMachEl());
+    if (!v) return;
+    try { if (v.classList && v.classList.add) v.classList.add('is-live'); } catch (e) {}
+    showGelatoCover(false);
+  }
+  function watchGelatoPlaying(v) {
+    if (!v || !v.addEventListener) return;
+    try {
+      if (v.__gmPlayWatch) return;
+      v.__gmPlayWatch = true;
+      v.addEventListener('playing', function () { revealGelatoFilm(v); });
+      v.addEventListener('timeupdate', function () {
+        try { if (!v.paused && v.currentTime > 0) revealGelatoFilm(v); } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  /* 무음 재생 — 영상은 어떤 경우에도 소리가 나지 않는다.
+     재생 직전에 muted = true 를 보장하고, 무음이 풀리려 하면(volumechange) 곧바로 되돌린다.
+     브라우저가 재생을 막으면 한 번 더 무음으로 재생을 시도해 영상이 멈춰 보이지 않게 한다.
+     덮개는 여기서 걷지 않는다 — playing 을 받은 뒤에만 걷는다(베이지 배경이 드러나지 않게). */
+  function playGelatoFilm() {
+    var v = gelatoVideoEl(gelatoMachEl());
+    if (!v || !v.play) return null;
+    try { v.currentTime = 0; } catch (e) {}
+    guardGelatoMute(v);
+    watchGelatoPlaying(v);
     try {
       var p = v.play();
       if (p && typeof p.then === 'function') {
-        p.then(null, function () {
+        p.then(function () {
+          /* 재생이 시작됐는데 playing 이벤트를 놓친 경우를 대비해 상태를 한 번 확인한다 */
+          try { if (!v.paused && v.readyState >= 2) revealGelatoFilm(v); } catch (e) {}
+        }, function () {
           try { v.muted = true; v.play(); } catch (e) {}
         });
       }
@@ -584,11 +635,12 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     }
     return v;
   }
-  /* 임계 전에 손을 뗐을 때 — 영상을 제자리로 돌린다 */
+  /* 임계 전에 손을 뗐을 때 — 영상을 숨기고 제자리로 돌린다 */
   function stopGelatoFilm() {
     showGelatoCover(true);
     var v = gelatoVideoEl(gelatoMachEl());
     if (!v || !v.pause) return;
+    try { if (v.classList && v.classList.remove) v.classList.remove('is-live'); } catch (e) {}
     try { v.pause(); v.currentTime = 0; } catch (e) {}
   }
   /* 영상이 끝났거나(ended) 안전망 시간이 지났을 때 — 둘 중 먼저 닿는 쪽이 한 번만 시트를 연다 */
@@ -3211,6 +3263,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
     gdrag.x = Number(e.clientX || 0); gdrag.y = Number(e.clientY || 0);
     gdrag.dy = 0; gdrag.anymove = false; gdrag.fired = false; gdrag.giveUp = false;
     markGelato('is-dragging');
+    primeGelatoFilm();          /* 아이폰: 누르는 순간 무음으로 미리 로드·디코딩을 걸어 둔다 */
   }
   function onGelatoMove(e) {
     if (!gdrag.on || !e) return;
@@ -3291,6 +3344,8 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       onGelatoDown: onGelatoDown, onGelatoMove: onGelatoMove, onGelatoUp: onGelatoUp, onGelatoCancel: onGelatoCancel,
       nudgeGelatoHint: nudgeGelatoHint, GELATO_DRAG_TRIGGER: GELATO_DRAG_TRIGGER, GELATO_DRAG_MAX: GELATO_DRAG_MAX,
       GELATO_SPIN_MS: GELATO_SPIN_MS, GELATO_VIDEO: GELATO_VIDEO,
+      primeGelatoFilm: primeGelatoFilm, revealGelatoFilm: revealGelatoFilm, playGelatoFilm: playGelatoFilm,
+      stopGelatoFilm: stopGelatoFilm, showGelatoCover: showGelatoCover,
       onGelatoFilmEnd: onGelatoFilmEnd, gelatoFilm: gelatoVideoEl,
       gelatoSection: gelatoSection, scheduleSheet: scheduleSheet, scheduleBody: scheduleBody,
       turnGelato: turnGelato, openSchedule: openSchedule, closeSchedule: closeSchedule,

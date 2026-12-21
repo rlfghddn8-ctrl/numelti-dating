@@ -288,6 +288,17 @@ def main():
     check("콘 그림을 파일로 따로 받지 않는다", 'src="gelato-poster.webp"' not in h and 'poster="gelato-poster.webp"' not in h)
     check("영상은 muted·playsinline 속성으로 시작", ' preload="auto" muted' in h and 'playsinline' in h)
     check("소리를 켜는 코드(muted = false)가 없다", "muted = false" not in h and "muted=false" not in h)
+    check("video 에 poster 속성을 두지 않는다 — 아이폰은 비재생 video 의 poster·첫 프레임을 그리지 않고\n"
+          "덮개 그림을 video 레이어로 가려 버린다", 'poster=' not in h[h.find("gm-scene"):][:400]
+          if "gm-scene" in h else False, h[h.find("gm-scene"):][:300])
+    raw_html = open(HTML, encoding="utf-8").read()
+    check("재생 전 video 는 CSS 로 숨기고, 재생이 시작(is-live)하면 드러낸다",
+          "video.gm-video { visibility: hidden; }" in raw_html
+          and "video.gm-video.is-live { visibility: visible; }" in raw_html)
+    dock_css = raw_html[raw_html.find(".cta-dock {"):][:520]
+    check("하단 신청 바는 안내 문구 자리부터 불투명한 흰 바탕(본문 문구와 겹쳐 보이지 않게)",
+          "background: var(--bg);" in dock_css and ".cta-dock::before" in dock_css
+          and "rgba(250, 247, 242, 0)" not in dock_css, dock_css[:300])
     check("레버 잡는 자리", 'gm-lever-hit' in h)
     check("손끝을 따라 내려가는 잡기 표시", 'gm-grab' in h and 'gm-grab-tip' in h)
     check("예전 조각 레이어는 사라졌다", not any(k in h for k in
@@ -298,8 +309,15 @@ def main():
     globalThis.__classes = {};
     globalThis.__lever = __stub('gb');
     globalThis.__hint = { innerHTML: '' };
+    globalThis.__vidClass = {};
+    globalThis.__vidEvents = {};
     globalThis.__vid = {
-      muted: true, currentTime: 0, plays: 0, paused: true,
+      muted: true, currentTime: 0, plays: 0, paused: true, readyState: 0,
+      classList: {
+        add: function (k) { __vidClass[k] = 1; },
+        remove: function (k) { delete __vidClass[k]; },
+        contains: function (k) { return !!__vidClass[k]; }
+      },
       play: function () {
         this.plays++; this.paused = false;
         return { then: function (ok, fail) {
@@ -310,10 +328,12 @@ def main():
       },
       pause: function () { this.paused = true; },
       addEventListener: function (k, fn) {
+        __vidEvents[k] = fn;
         if (k === 'ended') globalThis.__onEnded = fn;
         if (k === 'volumechange') globalThis.__onVolumeChange = fn;
       }
     };
+    globalThis.__fireVid = function (k) { if (__vidEvents[k]) __vidEvents[k](); };
     globalThis.__gEl = __stub('g');
     globalThis.__cover = { style: {} };
     __gEl.setAttribute('data-gelato', '1');
@@ -363,8 +383,11 @@ def main():
     tap()
     check("그냥 톡 누르면 안 나옴", js(c, "UI.view.gelatoSpinning") is False)
     check("톡만 누르면 빈 콘 덮개는 그대로", c.eval("__cover.style.display || ''") == "", c.eval("__cover.style.display || ''"))
-    check("톡 누르면 재생 자체가 없다", js(c, "__vid.plays") == 0 and js(c, "__vid.muted") is True
-          and js(c, "UI.view.gelatoTurned") is False)
+    check("톡 누르면 무음 프리웜(play→pause→0)만 걸고 영상은 숨긴 채로 둔다",
+          js(c, "__vid.plays") == 1 and js(c, "__vid.muted") is True
+          and js(c, "__vid.paused") is True and js(c, "__vid.currentTime") == 0
+          and js(c, "!!__vidClass['is-live']") is False and js(c, "UI.view.gelatoTurned") is False,
+          (js(c, "__vid.plays"), js(c, "__vid.paused"), js(c, "__vidClass")))
     check("톡 누르면 아직 닫힘", js(c, "UI.view.gelatoOpen") is False and "sheet-back is-open" not in html_of(c))
     click(c, "BUTTON", **{"data-act": "gelato-turn", "data-gelato": "1"})
     check("버튼 클릭(마우스·터치)만으로도 안 나옴", js(c, "UI.view.gelatoSpinning") is False
@@ -381,11 +404,15 @@ def main():
           "translateY(28" in grab_tf() and js(c, "UI.view.gelatoSpinning") is False, grab_tf())
     check("잡고 있는 동안 드래그 클래스", js(c, "!!__classes['is-dragging']") is True)
     check("임계 전에는 영상이 시작되지 않는다", js(c, "__vid.muted") is True
-          and js(c, "__vid.plays") == 0 and js(c, "UI.view.gelatoSpinning") is False)
+          and js(c, "__vid.paused") is True and js(c, "!!__vidClass['is-live']") is False
+          and js(c, "UI.view.gelatoSpinning") is False,
+          (js(c, "__vid.paused"), js(c, "__vidClass")))
     gup(0, 28)
     check("임계 전에 손을 떼면 표시가 원위치", grab_tf() == '', grab_tf())
     check("임계 전에 손을 떼면 드래그 클래스도 해제", js(c, "!!__classes['is-dragging']") is False)
     check("임계 전에 손을 떼면 발동 안 함", js(c, "UI.view.gelatoSpinning") is False and js(c, "UI.view.gelatoTurned") is False)
+    check("임계 전에 손을 떼면 빈 콘 덮개가 그대로 보인다",
+          c.eval("__cover.style.display || ''") == "" and js(c, "!!__vidClass['is-live']") is False)
 
     c.eval("globalThis.__timers = []; setTimeout = function(fn, ms){ __timers.push({ ms: ms, fn: fn }); return 1; };")
     gdown(); gmove(0, TRIGGER - 1)
@@ -399,8 +426,13 @@ def main():
           (js(c, "__vid.muted"), js(c, "__vid.currentTime")))
     c.eval("__vid.muted = false; __onVolumeChange && __onVolumeChange();")
     check("무음이 풀리려 하면 곧바로 muted = true 로 되돌린다", js(c, "__vid.muted") is True)
-    check("재생이 시작되면 빈 콘 덮개를 걷어 영상을 보여 준다",
-          c.eval("__cover.style.display || ''") == "none", c.eval("__cover.style.display || ''"))
+    check("재생이 시작(playing)하기 전에는 빈 콘 덮개를 걷지 않는다 — 베이지 배경이 드러나지 않게",
+          (c.eval("__cover.style.display || ''") == "") and js(c, "!!__vidClass['is-live']") is False,
+          (c.eval("__cover.style.display || ''"), js(c, "__vidClass")))
+    c.eval("__fireVid('playing')")
+    check("재생이 시작되면(playing) 빈 콘 덮개를 걷어 영상을 보여 준다",
+          c.eval("__cover.style.display || ''") == "none" and js(c, "!!__vidClass['is-live']") is True,
+          (c.eval("__cover.style.display || ''"), js(c, "__vidClass")))
     check("영상 재생은 한 번만", js(c, "__vid.plays") == before + 1, (before, js(c, "__vid.plays")))
     gup(0, TRIGGER + 4)
     check("그대로 뗀 뒤에도 한 번만 뽑힌다", js(c, "UI.view.gelatoSpinning") is True
