@@ -588,7 +588,7 @@ def main():
     c.eval("UI.view.rounds[0].minBirthYear = 1996; UI.view.rounds[0].maxBirthYear = 2003; UI.render();")
     check("참가 안내 · 회차 나이 제한 반영", "1996~2003년생" in html_of(c), html_of(c)[:400])
     c.eval("UI.view.rounds[0].minBirthYear = null; UI.view.rounds[0].maxBirthYear = null; UI.render();")
-    check("참가 안내 · 참가비", "30,000원 · 선발 확정 후 안내" in h, h[:600])
+    check("참가 안내 · 참가비", "35,000원 · 선발 확정 후 안내" in h, h[:600])
     check("참가 안내 · 선발 고지", "선발되지 않은 분에게는 <b>비용이 청구되지 않아요</b>" in h, h[:800])
     check("참가 안내 · 장소", "서울대입구역 부근 (확정 후 개별 안내)" in h)
     check("참가 안내 · 시간", "회차별 약 2시간 진행 (일정 참고)" in h)
@@ -1074,7 +1074,7 @@ def main():
     check("시작 시간 14:00 → 종료 16:00 자동 설정", js(c, "UI.view.roundForm.endTime") == "16:00", js(c, "UI.view.roundForm.endTime"))
     c.eval("UI._internal.onChange({target:{getAttribute:function(k){return k==='data-field'?'time':null;},value:'23:00',type:'time'}});")
     check("시작 시간 23:00 → 종료 01:00 자동 설정", js(c, "UI.view.roundForm.endTime") == "01:00", js(c, "UI.view.roundForm.endTime"))
-    c.eval("UI.view.roundForm = {title:'2월 14일 서울대입구 4:4', type:'44', date:'2027-02-14', time:'19:00', endTime:'21:00', place:'모임공간', fee:30000, minBirthYear:'1995', maxBirthYear:'2002'}; UI.render();")
+    c.eval("UI.view.roundForm = {title:'2월 14일 서울대입구 4:4', type:'44', date:'2027-02-14', time:'19:00', endTime:'21:00', place:'모임공간', fee:35000, minBirthYear:'1995', maxBirthYear:'2002'}; UI.render();")
     run(c, "admin-createround")
     created = js(c, "__mock.db.rounds.slice(-1)[0]")
     check("회차 생성이 DB 반영", js(c, "__mock.db.rounds.length") == 5, js(c, "__mock.db.rounds.length"))
@@ -1141,7 +1141,7 @@ def main():
     check("대기 신청 모달", "대기 신청" in m and 'data-field="waitName"' in m and 'data-field="waitPhone"' in m, m[:300])
     check("모달에 그 회차 정보", "1월 10일(일)" in m and "19:00" in m)
     check("지금 대기 인원 안내", "지금 대기 3명" in m, m[:400])
-    check("계좌·금액·입금 안내 없음", "국민은행" not in m and "250537" not in m and "30,000원" not in m and "입금" not in m, m[:400])
+    check("계좌·금액·입금 안내 없음", "국민은행" not in m and "250537" not in m and "30,000원" not in m and "35,000원" not in m and "입금" not in m, m[:400])
     check("5단계 항목 없음(문자 인증·사진·출생연도)",
           'data-field="smsCode"' not in m and 'type="file"' not in m and 'data-field="birthYear"' not in m)
     check("지금은 결제 없음 안내", "지금은 결제할 것이 없어요" in m)
@@ -1163,7 +1163,7 @@ def main():
     h = html_of(c)
     check("완료 안내", "대기 명단에 올렸어요" in h, h[:300])
     check("완료 화면에도 계좌·금액 없음",
-          "국민은행" not in modal_html(c) and "30,000원" not in modal_html(c), modal_html(c)[:400])
+          "국민은행" not in modal_html(c) and "30,000원" not in modal_html(c) and "35,000원" not in modal_html(c), modal_html(c)[:400])
     check("대기 4명으로 갱신", "대기 4명" in card_html(c, "r-1"), card_html(c, "r-1")[-300:])
     run(c, "wait-close")
     check("모달 닫힘", "대기 신청 완료" not in html_of(c))
@@ -1253,7 +1253,7 @@ def main():
     check("확정 문자 문안 미리보기",
           "안녕하세요, 누멜티 소개팅입니다." in h and "250537-04-008302" in h, h[:2000])
     check("문안 — 일정·장소·금액·기한",
-          "일정:" in h and "장소:" in h and "30,000원" in h and "입금 기한" in h, h[:2000])
+          "일정:" in h and "장소:" in h and "35,000원" in h and "입금 기한" in h, h[:2000])
     run(c, "admin-message", **{"data-id": "r-1"})
     m = modal_html(c)
     check("문안 모달", "확정 문자 문안" in m and "국민은행 250537-04-008302" in m, m[:600])
@@ -1330,7 +1330,7 @@ def main():
     c.eval("UI.go('intro'); UI.render();")
     h = html_of(c)
     check("소개 화면에도 계좌 없음", "국민은행" not in h and "250537" not in h)
-    check("소개 화면 참가비 문구", "참가비 30,000원" in h)
+    check("소개 화면 참가비 문구", "참가비 35,000원" in h)
     c.eval("__mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].confirmed=false;"
            " __mock.db.applications.filter(function(a){return a.name==='홍길동';})[0].paid=false;")
     c.eval("UI.view.entry=null; UI.view.joinCode=''; UI.go('vote'); UI.view.entryRoundId='r-1';"

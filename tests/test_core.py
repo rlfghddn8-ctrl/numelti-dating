@@ -37,7 +37,7 @@ def check(name, cond, extra=""):
 
 ROUND = {
     "id": "r-1", "type": "44", "title": "테스트 회차", "date": "2027-01-10", "time": "19:00",
-    "endTime": "21:00", "place": "서울대입구역 4번 출구 도보 1분", "fee": 30000,
+    "endTime": "21:00", "place": "서울대입구역 4번 출구 도보 1분", "fee": 35000,
     "status": "open", "entryLock": "open", "strictRoster": True, "joinCode": "NM0110", "note": ""
 }
 
@@ -104,7 +104,7 @@ def main():
     print("\n[표시 유틸]")
     check("dateLabel", c.eval("Core.util.dateLabel('2027-01-10')") == "1월 10일(일)",
           c.eval("Core.util.dateLabel('2027-01-10')"))
-    check("money", c.eval("Core.util.money(30000)") == "30,000원")
+    check("money", c.eval("Core.util.money(35000)") == "35,000원")
     check("numLabel", c.eval("Core.util.numLabel('F', 3)") == "여자 3번")
     check("digits", c.eval("Core.util.digits('010-1234-5678')") == "01012345678")
     check("last4", c.eval("Core.util.last4('010-1234-5678')") == "5678")

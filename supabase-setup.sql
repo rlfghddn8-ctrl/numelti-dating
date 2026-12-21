@@ -19,7 +19,7 @@ create table if not exists public.rounds (
   time text not null default '19:00',
   end_time text not null default '21:00',
   place text not null,
-  fee integer not null default 30000,
+  fee integer not null default 35000,
   note text not null default '',
   status text not null default 'open', -- open | voting | revealed | closed
   entry_lock text not null default 'open', -- open | locked
@@ -437,5 +437,5 @@ grant execute on function public.check_waitlist_duplicate(text, text) to anon, a
 -- insert into public.rounds (id, type, title, date, time, end_time, place, note, fee, status, entry_lock, strict_roster, join_code)
 -- values
 --   ('r-sample1', '44', '1월 10일 서울대입구 4:4', '2027-01-10', '19:00', '21:00',
---    '서울대입구역 4번 출구 도보 1분', '', 30000, 'open', 'open', true, 'NM0110')
+--    '서울대입구역 4번 출구 도보 1분', '', 35000, 'open', 'open', true, 'NM0110')
 -- on conflict (id) do nothing;

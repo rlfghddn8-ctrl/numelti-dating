@@ -2409,7 +2409,7 @@ var Core = (function () {
     var dateStr = round ? dateLabel(round.date) : '';
     var timeStr = round ? String(round.time || '') : '';
     var endStr = round ? String(round.endTime || round.time || '') : '';
-    var amount = fee == null ? (round ? Number(round.fee || 0) : 30000) : Number(fee);
+    var amount = fee == null ? (round ? Number(round.fee || 0) : 35000) : Number(fee);
     var lines = ['안녕하세요, 누멜티 소개팅입니다.'];
     if (who) lines.push(who + '님, 신청하신 회차가 확정되었습니다.');
     else lines.push('신청하신 회차가 확정되었습니다.');
@@ -3277,7 +3277,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<div class="chips">' +
       chip('📍', '서울대입구역 인근') +
       chip('👥', '남자 4 · 여자 4') +
-      chip('🧾', '참가비 30,000원') +
+      chip('🧾', '참가비 35,000원') +
       chip('⏱', '2시간') +
       '</div>' +
       '</section>';
@@ -3624,7 +3624,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       ['🍦', '누멜티 쉐이크와 디저트', '대화 사이에 그래놀라젤라또 단백질 쉐이크가 나와요. 어색한 침묵도 달콤해집니다.'],
       ['🚫', '술 없이, 가볍게', '저녁이든 주말 낮이든 술 없이 진행해요. 다음 날 일정 걱정 없이 오세요.'],
       ['🛡', '아는 사람 피하기', '신청서에 피하고 싶은 지인 · 회사 · 학교를 적으면 운영자가 같은 일정 배정을 조율해요.'],
-      ['💸', '부담 없는 참가비', '남녀 동일 30,000원. 쉐이크와 디저트, 2시간의 대화가 포함돼요.']
+      ['💸', '부담 없는 참가비', '남녀 동일 35,000원. 쉐이크와 디저트, 2시간의 대화가 포함돼요.']
     ];
     return '<section class="sec"><h2 class="sec-title">누멜티는 뭐가 다를까요?</h2>' +
       items.map(function (it) {
@@ -3638,7 +3638,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       ['인원이 다 차지 않으면 어떻게 되나요?', '성비가 맞춰지지 않으면 전액 환불해 드리고, 다음 회차 우선권을 드려요. 확정 전에 안내드립니다.'],
       ['혼자 가도 괜찮나요?', '대부분 혼자 오세요. 도착하면 운영자가 번호표를 드리고 자리를 안내해 드려요.'],
       ['나이 기준이 있나요?', '20대 후반~30대 초반을 중심으로 모집해요. 신청서 내용을 보고 회차별로 성비와 나이대를 맞춰요.'],
-      ['참가비와 환불은 어떻게 되나요?', '신청은 무료예요. 회차별 성비·나이대를 보고 선발되면 문자로 입금 안내(참가비 30,000원)를 드려요. 행사 3일 전까지 100% 환불, 2일 전부터와 당일 취소·노쇼는 환불이 어려워요.'],
+      ['참가비와 환불은 어떻게 되나요?', '신청은 무료예요. 회차별 성비·나이대를 보고 선발되면 문자로 입금 안내(참가비 35,000원)를 드려요. 행사 3일 전까지 100% 환불, 2일 전부터와 당일 취소·노쇼는 환불이 어려워요.'],
       ['투표와 매칭은 어떻게 이뤄지나요?', '현장에서 받은 QR로 입장해 마지막에 번호로 투표해요. 서로 선택하면 연락처가 열려요. 매칭이 안 돼도 나를 선택한 사람이 있으면 알려드려요.'],
       ['술을 마셔야 하나요?', '아니요. 술 없이 진행하고, 누멜티 쉐이크와 디저트를 함께 나눠요.']
     ];
@@ -3654,7 +3654,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
   }
   function ctaDock() {
     return '<div class="cta-dock"><div class="inner">' +
-      '<div class="cap">서울대입구 인근 · 남자 4명 여자 4명 · 참가비 30,000원</div>' +
+      '<div class="cap">서울대입구 인근 · 남자 4명 여자 4명 · 참가비 35,000원</div>' +
       '<button data-act="go-apply">지금 누멜티 신청하기</button></div></div>';
   }
 
@@ -3894,7 +3894,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '<p class="tiny muted center mt12">기재한 내용이 사실과 다르면 참가가 제한될 수 있어요.</p>' +
       '<p class="tiny muted center mt12">' + (is11
         ? '촬영 일정은 확정 후 개별 안내드려요.'
-        : '참가비 ' + money(30000) + ' · 선발 확정 후 안내') + '</p>' +
+        : '참가비 ' + money(35000) + ' · 선발 확정 후 안내') + '</p>' +
       (!is11
         ? '<p class="tiny muted center mt8">신청은 무료예요. 선발 기준에 부합하지 않으면 선발되지 않을 수 있고,<br>선발되지 않은 분에게는 비용이 청구되지 않아요.</p>'
         : '');
@@ -3960,7 +3960,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       '</ul></div></details>' +
       '<div class="notice-info">' +
       noticeRow('나이', ages) +
-      noticeRow('참가비', is11 ? '무료 (유튜브 촬영 콘텐츠)' : money(30000) + ' · 선발 확정 후 안내') +
+      noticeRow('참가비', is11 ? '무료 (유튜브 촬영 콘텐츠)' : money(35000) + ' · 선발 확정 후 안내') +
       noticeRow('장소', is11 ? '서울대입구역 부근 스튜디오 (확정 후 개별 안내)' : '서울대입구역 부근 (확정 후 개별 안내)') +
       noticeRow('시간', is11 ? '촬영 40~60분 (일정 참고)' : '회차별 약 2시간 진행 (일정 참고)') +
       '</div>' +
@@ -4177,7 +4177,7 @@ function seatsFor(round) { return (round && view.seats[round.id]) || { M: 0, F: 
       field('시작 시간', '<input type="time" data-field="time" value="' + esc(f.time || '19:00') + '">') +
       field('종료 시간', '<input type="time" data-field="endTime" value="' + esc(f.endTime || '21:00') + '">') +
       field('장소', '<input type="text" data-field="place" value="' + esc(f.place || '') + '" placeholder="서울대입구역 4번 출구 도보 1분">', false, true) +
-      field('참가비', '<input type="number" data-field="fee" value="' + esc(f.fee == null ? 30000 : f.fee) + '">') +
+      field('참가비', '<input type="number" data-field="fee" value="' + esc(f.fee == null ? 35000 : f.fee) + '">') +
       '<div class="field"><span class="lbl">최소 출생연도</span>' +
       '<input type="text" data-field="minBirthYear" value="' + esc(f.minBirthYear == null ? '' : f.minBirthYear) + '" inputmode="numeric" maxlength="4" placeholder="비우면 전체 (예: 1986)"></div>' +
       '<div class="field"><span class="lbl">최대 출생연도</span>' +

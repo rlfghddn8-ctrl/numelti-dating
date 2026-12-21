@@ -454,7 +454,7 @@ var __mock = (function () {
       var base = {
         id: 'r-' + (db.rounds.length + 1), type: '44', title: '테스트 회차',
         date: '2027-01-10', time: '19:00', end_time: '21:00', place: '서울대입구역 4번 출구 도보 1분',
-        fee: 30000, note: '', status: 'open', entry_lock: 'open', strict_roster: true,
+        fee: 35000, note: '', status: 'open', entry_lock: 'open', strict_roster: true,
         join_code: 'CODE' + (db.rounds.length + 1), created_at: isoNow(),
         min_birth_year: null, max_birth_year: null
       };

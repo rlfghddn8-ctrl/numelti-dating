@@ -257,7 +257,7 @@ var Core = (function () {
     var dateStr = round ? dateLabel(round.date) : '';
     var timeStr = round ? String(round.time || '') : '';
     var endStr = round ? String(round.endTime || round.time || '') : '';
-    var amount = fee == null ? (round ? Number(round.fee || 0) : 30000) : Number(fee);
+    var amount = fee == null ? (round ? Number(round.fee || 0) : 35000) : Number(fee);
     var lines = ['안녕하세요, 누멜티 소개팅입니다.'];
     if (who) lines.push(who + '님, 신청하신 회차가 확정되었습니다.');
     else lines.push('신청하신 회차가 확정되었습니다.');
